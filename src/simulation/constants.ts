@@ -179,12 +179,12 @@ export const MOSS_TISSUE_WATER_PER_CH2O =
   ((1 - MOSS_DRY_MATTER_FRACTION) / MOSS_DRY_MATTER_FRACTION) * (MOLAR_MASS_CH2O / MOLAR_MASS_H2O);
 
 /** Gross photosynthesis at saturating light and CO₂, 20 °C (µmol CO₂ g⁻¹ dry h⁻¹). */
-export const MOSS_PHOTOSYNTHESIS_MAX = 52;
+export const MOSS_PHOTOSYNTHESIS_MAX = 53;
 /** Self-shading: effective photosynthetic mass = K·(1 − e^(−B/K)). */
 export const MOSS_CANOPY_SATURATION_G_DRY = 1.5;
 export const LIGHT_HALF_SATURATION_PPFD = 100;
-/** CO₂ photocompensation point Γ* — no net fixation below this. */
-export const CO2_COMPENSATION_PPM = 45;
+/** CO₂ compensation floor: the moss fixes nothing below this. */
+export const CO2_COMPENSATION_PPM = 60;
 /** Half-saturation of fixation, measured above Γ*. */
 export const CO2_HALF_SATURATION_PPM = 500;
 /** Below the wilting point the moss desiccates; it is fully turgid above this. */
@@ -247,3 +247,38 @@ export const HYPOXIC_TORPOR_EXIT_O2_PPM = 130_000;
 /** Below 2 % O₂ aerobic animal life cannot be sustained; conditions ease above 3 %. */
 export const LETHAL_ANOXIA_ENTER_O2_PPM = 20_000;
 export const LETHAL_ANOXIA_EXIT_O2_PPM = 30_000;
+
+// ─── Room air and the unsealed jar ───────────────────────────────────────────
+
+/** The room the jar stands in, as seen through an open mouth. */
+export const ROOM_AIR_TEMP_C = 20;
+export const ROOM_AIR_CO2_PPM = 420;
+export const ROOM_AIR_O2_PPM = 209_500;
+export const ROOM_AIR_RELATIVE_HUMIDITY = 50;
+
+/** With the cork out the whole 9.5 cm bore is open: ≈ 70 cm². */
+export const NECK_APERTURE_AREA_CM2 = SUBSTRATE_AREA_CM2;
+export const HEADSPACE_HEIGHT_CM = JAR_INNER_HEIGHT_CM - SUBSTRATE_DEPTH_CM; // ≈ 21.2 cm
+export const NECK_LENGTH_CM = 1.0;
+/** Gas leaving the moss must diffuse up the whole air column and out through the neck. */
+export const VENT_PATH_LENGTH_CM = HEADSPACE_HEIGHT_CM + NECK_LENGTH_CM; // ≈ 22.2 cm
+
+/** Binary diffusion coefficients in air at 20 °C, 1 atm (m² s⁻¹). */
+export const DIFFUSIVITY_CO2_M2_S = 1.6e-5;
+export const DIFFUSIVITY_O2_M2_S = 2.0e-5;
+export const DIFFUSIVITY_H2O_M2_S = 2.5e-5;
+
+/**
+ * Fick's first law through the open neck, lumped over the air column:
+ * F = D·A·(c_room − c_jar)/L. Dividing by the headspace volume gives each gas a
+ * relaxation rate D·A/(L·V). Returned per minute.
+ */
+export function ventRatePerMinute(diffusivityM2PerS: number): number {
+  const areaM2 = NECK_APERTURE_AREA_CM2 / 1e4;
+  const lengthM = VENT_PATH_LENGTH_CM / 100;
+  return ((diffusivityM2PerS * areaM2) / (lengthM * HEADSPACE_VOLUME_M3)) * MINUTES_PER_HOUR;
+}
+
+export const VENT_RATE_CO2_PER_MIN = ventRatePerMinute(DIFFUSIVITY_CO2_M2_S); // τ ≈ 49 min
+export const VENT_RATE_O2_PER_MIN = ventRatePerMinute(DIFFUSIVITY_O2_M2_S); // τ ≈ 39 min
+export const VENT_RATE_H2O_PER_MIN = ventRatePerMinute(DIFFUSIVITY_H2O_M2_S); // τ ≈ 31 min

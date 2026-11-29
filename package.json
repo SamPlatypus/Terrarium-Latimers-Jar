@@ -1,7 +1,7 @@
 {
   "name": "latimers-jar",
   "version": "0.1.0",
-  "description": "Latimer's Jar — a fully offline sealed-terrarium micro-ecosystem simulator (Phase 1: mass-conserving engine + static cutaway scene).",
+  "description": "Latimer's Jar \u2014 a fully offline sealed-terrarium micro-ecosystem simulator (Phase 1: mass-conserving engine + static cutaway scene).",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -15,9 +15,11 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
     "test:watch": "vitest",
-    "check": "npm run typecheck && npm run test && vite build"
+    "check": "npm run typecheck && npm run test && vite build",
+    "test:e2e": "vite build && playwright test"
   },
   "devDependencies": {
+    "@playwright/test": "1.63.0",
     "typescript": "7.0.2",
     "vite": "8.3.8",
     "vitest": "5.1.0"

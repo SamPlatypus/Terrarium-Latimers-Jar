@@ -13,13 +13,14 @@
     <script type="module" src="/src/main.ts"></script>
   </head>
   <body>
-    <div class="app">
-      <header class="topbar" id="hud-top"></header>
+    <div class="app" id="app">
       <main class="stage" id="stage">
-        <canvas id="jar" role="img" aria-label="Cutaway of the sealed terrarium jar"></canvas>
+        <canvas id="jar" tabindex="0" role="img" aria-label="Cutaway of the sealed terrarium jar"></canvas>
       </main>
-      <section class="log" id="hud-log" aria-label="Terrarium readouts"></section>
-      <footer class="dock" id="hud-dock" aria-label="Playback controls"></footer>
+      <div class="scrim" id="scrim" aria-hidden="true"></div>
+      <header class="overlay-top" id="hud-top"></header>
+      <aside class="drawer" id="drawer"></aside>
+      <footer class="pill-dock" id="hud-pill"></footer>
     </div>
     <noscript><p class="noscript">Latimer’s Jar needs JavaScript to run the simulation.</p></noscript>
   </body>

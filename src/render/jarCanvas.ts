@@ -1,14 +1,18 @@
 /**
- * Latimer's Jar — static cutaway scene.
+ * Latimer's Jar — immersive cutaway scene.
  *
- * Draws the sealed jar in side elevation at its true proportions (9.5 cm bore,
- * 28.2 cm cavity): stratified substrate, moss carpet, leaf litter, the resting
- * fauna, dew on the inner glass and the ambient light of the room. Nothing
- * moves on its own; every visual quantity is read from the simulation state.
+ * Draws the jar in side elevation at its true proportions (9.5 cm bore,
+ * 28.2 cm cavity): stratified substrate, moss carpet, leaf litter, dew on the
+ * inner glass and the light of the room, with the fauna moving over it.
  *
- * Static textures (clay balls, charcoal, soil grain, cork, glass) are rendered
- * once per resize into offscreen canvases; each frame composites those with the
- * state-driven layers, which keeps redraws cheap enough for phones.
+ * Two layers keep this cheap enough for phones:
+ *  - the environment (room, jar, substrate, moss, dew, light, labels) is
+ *    repainted into an offscreen canvas only when the simulation changes;
+ *  - every animation frame, the fauna and the loupe are drawn over a copy of
+ *    it, restoring only the rectangles they covered last frame.
+ *
+ * Static textures (clay balls, charcoal, soil grain, glass, cork) are cached
+ * per resize in jar-sized offscreen canvases.
  */
 import {
   BASELINE_DETRITUS_G,
@@ -22,6 +26,8 @@ import {
   SUBSTRATE_DEPTH_CM,
 } from '../simulation/constants';
 import { mossTurgor, type HealthStatus, type TerrariumState } from '../simulation/engine';
+import { ISOPOD_HEIGHT_CM, ISOPOD_LENGTH_CM, SPRINGTAIL_LENGTH_CM, type FaunaWorld } from './fauna';
+import { habitatFor, litterThicknessCm, mossHeightCm, type Habitat } from './habitat';
 
 // ─── Public interface ────────────────────────────────────────────────────────
 
@@ -33,14 +39,50 @@ export interface JarView {
   readonly daylight: number;
   /** Dew on the glass for display (mL), smoothed so time-lapse does not strobe. */
   readonly dewMl: number;
+  /** Cork in (sealed) or lifted off (open to the room). */
+  readonly sealed: boolean;
 }
 
+export interface FaunaView {
+  readonly world: FaunaWorld;
+  readonly health: HealthStatus;
+}
+
+/** The loupe, described by the point it inspects (canvas CSS pixels). */
+export interface LoupeView {
+  readonly fx: number;
+  readonly fy: number;
+}
+
+/** Space taken by floating interface around the edges of the canvas (CSS px). */
+export interface Insets {
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+  readonly left: number;
+}
+
+export const NO_INSETS: Insets = Object.freeze({ top: 0, right: 0, bottom: 0, left: 0 });
+
+export type LoupeHit = 'close' | 'lens' | null;
+
 export interface JarRenderer {
-  /** Match the canvas to its CSS box. Call on resize and on devicePixelRatio changes. */
-  resize(cssWidth: number, cssHeight: number, devicePixelRatio: number): void;
-  render(view: JarView): void;
+  /** Match the canvas to its CSS box; insets keep the jar clear of floating controls. */
+  resize(cssWidth: number, cssHeight: number, devicePixelRatio: number, insets?: Insets): void;
+  readonly layout: JarLayout;
+  /** Repaint the slow-changing scene and present it. Call when the simulation changed. */
+  renderEnvironment(view: JarView): void;
+  /** Draw the moving layer (fauna, loupe) over the cached scene. Call every frame. */
+  renderFrame(fauna: FaunaView, loupe: LoupeView | null): void;
+  loupeGeometry(loupe: LoupeView): Lens;
+  /** What a pointer at (x, y) would touch on the loupe. */
+  loupeHit(loupe: LoupeView, x: number, y: number): LoupeHit;
+  /** Canvas CSS px → jar centimetres (x from the inner left wall, y up from the soil surface). */
+  toJarCm(x: number, y: number): { x: number; y: number };
+  /** Jar centimetres → canvas CSS px. */
+  fromJarCm(x: number, y: number): { x: number; y: number };
   /** Plain-language description of the scene for assistive technology. */
-  describe(view: JarView): string;
+  describe(view: JarView, faunaActive: boolean): string;
 }
 
 // ─── Geometry ────────────────────────────────────────────────────────────────
@@ -51,7 +93,9 @@ const BASE_CM = 0.55;
 const CORNER_CM = 1.1;
 const MOUTH_CM = 1.0; // glass above the cavity where the cork is seated
 const CORK_ABOVE_CM = 1.8;
-const JAR_VISUAL_HEIGHT_CM = BASE_CM + JAR_INNER_HEIGHT_CM + MOUTH_CM + CORK_ABOVE_CM;
+/** Head-room kept above the mouth so the cork can be lifted off without the jar moving. */
+const CORK_LIFT_CM = 1.5;
+const JAR_VISUAL_HEIGHT_CM = BASE_CM + JAR_INNER_HEIGHT_CM + MOUTH_CM + CORK_ABOVE_CM + CORK_LIFT_CM;
 const JAR_VISUAL_WIDTH_CM = JAR_INNER_DIAMETER_CM + 2 * WALL_CM;
 const LABEL_COLUMN_PX = 156;
 
@@ -78,20 +122,25 @@ export interface JarLayout {
   readonly surfaceY: number;
   /** Whether there is room beside the jar for annotation labels. */
   readonly labels: boolean;
+  /** The floating-interface margins the layout was fitted inside. */
+  readonly insets: Insets;
 }
 
-/** Fit the jar into a CSS-pixel box at its true proportions. Pure. */
-export function computeJarLayout(width: number, height: number): JarLayout {
-  const top = Math.max(10, height * 0.035);
-  const bottom = Math.max(22, height * 0.07);
-  const side = Math.max(8, width * 0.04);
+/** Fit the jar into a CSS-pixel box at its true proportions, clear of the insets. Pure. */
+export function computeJarLayout(width: number, height: number, insets: Insets = NO_INSETS): JarLayout {
+  const top = Math.max(10, height * 0.03) + insets.top;
+  const bottom = Math.max(20, height * 0.05) + insets.bottom;
+  const left = Math.max(8, width * 0.04) + insets.left;
+  const right = Math.max(8, width * 0.04) + insets.right;
+  const availableWidth = Math.max(1, width - left - right);
+  const availableHeight = Math.max(1, height - top - bottom);
   const scale = Math.max(
     0.5,
-    Math.min((height - top - bottom) / JAR_VISUAL_HEIGHT_CM, (width - 2 * side) / JAR_VISUAL_WIDTH_CM),
+    Math.min(availableHeight / JAR_VISUAL_HEIGHT_CM, availableWidth / JAR_VISUAL_WIDTH_CM),
   );
   const jarWidth = JAR_VISUAL_WIDTH_CM * scale;
-  const labels = (width - jarWidth) / 2 >= LABEL_COLUMN_PX + 12;
-  const centerX = width / 2;
+  const centerX = left + availableWidth / 2;
+  const labels = width - insets.right - (centerX + jarWidth / 2) >= LABEL_COLUMN_PX + 12;
   const shelfY = height - bottom;
   const innerBottom = shelfY - BASE_CM * scale;
   const innerTop = innerBottom - JAR_INNER_HEIGHT_CM * scale;
@@ -118,6 +167,7 @@ export function computeJarLayout(width: number, height: number): JarLayout {
     charcoalTop,
     surfaceY: innerBottom - SUBSTRATE_DEPTH_CM * scale,
     labels,
+    insets,
   };
 }
 
@@ -162,7 +212,6 @@ interface Decor {
   readonly litter: ReadonlyArray<{ x: number; depth: number; w: number; h: number; angle: number; tone: number; threshold: number }>;
   readonly droplets: ReadonlyArray<{ x: number; y: number; r: number; threshold: number }>;
   readonly drips: ReadonlyArray<{ x: number; y: number; length: number }>;
-  readonly springtails: ReadonlyArray<{ x: number; y: number; angle: number; zone: 'litter' | 'soil' | 'glass' }>;
   readonly leca: ReadonlyArray<{ x: number; y: number; r: number }>;
   readonly specks: ReadonlyArray<{ x: number; y: number; r: number; tone: number }>;
   readonly charcoal: ReadonlyArray<{ x: number; y: number; w: number; h: number; angle: number; tone: number }>;
@@ -228,24 +277,6 @@ function buildDecor(): Decor {
     length: 3 + rand() * (headspace - 9),
   }));
 
-  // Springtails rest in the litter, in pore spaces of the cut soil face, and on the glass.
-  const springtails: Array<Decor['springtails'][number]> = [];
-  for (let i = 0; i < 30; i++) {
-    const zone = i < 17 ? 'litter' : i < 24 ? 'soil' : 'glass';
-    const x =
-      zone === 'glass'
-        ? i % 2 === 0
-          ? 0.08 + rand() * 0.5
-          : width - 0.08 - rand() * 0.5
-        : i < 6
-          ? 1.4 + rand() * 2.3 // a little group beside the first isopod, inside the lens
-          : 0.35 + rand() * (width - 0.7);
-    const y =
-      zone === 'litter' ? -0.05 - rand() * 0.25 : zone === 'soil' ? 0.25 + rand() * 1.2 : -0.9 - rand() * 2.2;
-    const angle = zone === 'glass' ? -Math.PI / 2 + (rand() - 0.5) * 0.8 : (rand() - 0.5) * 0.7 + (rand() < 0.5 ? Math.PI : 0);
-    springtails.push({ x, y, angle, zone });
-  }
-
   const leca: Array<Decor['leca'][number]> = [];
   for (let row = 0; row < 7; row++) {
     for (let col = 0; col < 16; col++) {
@@ -281,7 +312,7 @@ function buildDecor(): Decor {
     dark: rand() < 0.65,
   }));
 
-  return { cushions, sporophytes, litter, droplets, drips, springtails, leca, specks, charcoal, corkGrain };
+  return { cushions, sporophytes, litter, droplets, drips, leca, specks, charcoal, corkGrain };
 }
 
 // ─── Palette ─────────────────────────────────────────────────────────────────
@@ -319,103 +350,251 @@ const COLOR = {
   tintNight: [70, 84, 132] as Rgb,
   tintDawn: [255, 196, 142] as Rgb,
   tintDay: [255, 253, 248] as Rgb,
+  wisp: [238, 244, 246] as Rgb,
 };
 
 // ─── Renderer ────────────────────────────────────────────────────────────────
+
+interface Layer {
+  readonly canvas: HTMLCanvasElement;
+  readonly bounds: Rect;
+}
 
 export function createJarRenderer(canvas: HTMLCanvasElement): JarRenderer {
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('2D canvas is not available');
   const decor = buildDecor();
-  let layout = computeJarLayout(canvas.clientWidth || 300, canvas.clientHeight || 600);
+  let insets: Insets = NO_INSETS;
+  let layout = computeJarLayout(canvas.clientWidth || 300, canvas.clientHeight || 600, insets);
   let dpr = 1;
-  let substrateLayer: HTMLCanvasElement | null = null;
-  let glassLayer: HTMLCanvasElement | null = null;
+
+  let substrateLayer: Layer | null = null;
+  let glassLayer: Layer | null = null;
+  let corkLayer: Layer | null = null;
   let dropletSprite: HTMLCanvasElement | null = null;
-  // Smooth gradients survive upscaling, so the room behind the jar is painted
-  // at a quarter of the pixels and stretched: one blit instead of three fills.
+
+  // The repainted-when-needed scene, at full resolution.
+  const env = document.createElement('canvas');
+  const envCtx = env.getContext('2d');
+  // Smooth gradients survive upscaling, so the room is painted at a quarter of the pixels.
   const backdrop = document.createElement('canvas');
   const backdropCtx = backdrop.getContext('2d');
-  if (!backdropCtx) throw new Error('2D canvas is not available');
+  // The loupe's magnified scene, cached until it moves or the scene changes.
+  const lensCanvas = document.createElement('canvas');
+  const lensCtx = lensCanvas.getContext('2d');
+  if (!envCtx || !backdropCtx || !lensCtx) throw new Error('2D canvas is not available');
 
-  function offscreen(): [HTMLCanvasElement, CanvasRenderingContext2D] {
+  let envView: JarView | null = null;
+  let envVersion = 0;
+  let envTint: Rgb = UNLIT;
+  let habitat: Habitat = habitatFor({ detritusGrams: BASELINE_DETRITUS_G, mossBiomassGrams: BASELINE_MOSS_FRESH_G });
+  let palette = faunaPalette(UNLIT);
+  let lensKey = '';
+  /** Regions the last frame drew over the environment, to restore next frame. */
+  let dirty: Rect[] = [];
+
+  function makeLayer(bounds: Rect, paint: (c: CanvasRenderingContext2D) => void): Layer {
     const layer = document.createElement('canvas');
-    layer.width = Math.max(1, Math.round(layout.width * dpr));
-    layer.height = Math.max(1, Math.round(layout.height * dpr));
-    const layerCtx = layer.getContext('2d');
-    if (!layerCtx) throw new Error('2D canvas is not available');
-    layerCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    return [layer, layerCtx];
+    layer.width = Math.max(1, Math.round(bounds.w * dpr));
+    layer.height = Math.max(1, Math.round(bounds.h * dpr));
+    const c = layer.getContext('2d');
+    if (!c) throw new Error('2D canvas is not available');
+    c.setTransform(dpr, 0, 0, dpr, -bounds.x * dpr, -bounds.y * dpr);
+    paint(c);
+    return { canvas: layer, bounds };
+  }
+
+  function blitLayer(c: CanvasRenderingContext2D, layer: Layer): void {
+    const { x, y, w, h } = layer.bounds;
+    c.drawImage(layer.canvas, x, y, w, h);
   }
 
   function rebuildCaches(): void {
-    const [sub, subCtx] = offscreen();
-    paintSubstrateTexture(subCtx, layout, decor);
-    substrateLayer = sub;
-    const [glass, glassCtx] = offscreen();
-    paintGlass(glassCtx, layout, decor);
-    glassLayer = glass;
+    const bounds = jarBounds(layout);
+    substrateLayer = makeLayer(bounds, (c) => paintSubstrateTexture(c, layout, decor));
+    glassLayer = makeLayer(bounds, (c) => paintGlass(c, layout));
+    corkLayer = makeLayer(bounds, (c) => paintCorkSeated(c, layout, decor));
     dropletSprite = makeDropletSprite(Math.max(24, Math.round(0.4 * layout.scale * dpr)));
+    env.width = Math.max(1, Math.round(layout.width * dpr));
+    env.height = Math.max(1, Math.round(layout.height * dpr));
     backdrop.width = Math.max(1, Math.ceil(layout.width / 2));
     backdrop.height = Math.max(1, Math.ceil(layout.height / 2));
     backdropCtx!.setTransform(0.5, 0, 0, 0.5, 0, 0);
+    lensKey = '';
+    dirty = [];
+  }
+
+  /** The scene inside the loupe, magnified and lit, repainted only when it would change. */
+  function lensScene(lens: Lens): HTMLCanvasElement {
+    const key = `${envVersion}|${lens.fx.toFixed(1)}|${lens.fy.toFixed(1)}|${lens.r.toFixed(1)}|${lens.zoom.toFixed(3)}|${dpr}`;
+    if (key === lensKey || !envView) return lensCanvas;
+    lensKey = key;
+    const size = Math.max(1, Math.round((2 * lens.r + 2) * dpr));
+    if (lensCanvas.width !== size || lensCanvas.height !== size) {
+      lensCanvas.width = size;
+      lensCanvas.height = size;
+    }
+    const c = lensCtx!;
+    const L = layout;
+    const view = envView;
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.globalCompositeOperation = 'source-over';
+    c.clearRect(0, 0, 2 * lens.r + 2, 2 * lens.r + 2);
+    c.save();
+    c.beginPath();
+    c.arc(lens.r + 1, lens.r + 1, lens.r, 0, Math.PI * 2);
+    c.clip();
+    c.translate(lens.r + 1, lens.r + 1);
+    c.scale(lens.zoom, lens.zoom);
+    c.translate(-lens.fx, -lens.fy);
+    // Everything unlit, then lit once, exactly as the main scene is.
+    paintBackdrop(c, L, view, UNLIT);
+    paintShelfContact(c, L, UNLIT);
+    c.save();
+    cavityPath(c, L);
+    c.clip();
+    paintCavityAir(c, L);
+    paintSubstrateBase(c, L, view.state);
+    paintSubstrateTexture(c, L, decor);
+    paintWaterTable(c, L, view.state);
+    paintLitter(c, L, decor, view.state);
+    paintMoss(c, L, decor, view.state);
+    if (dropletSprite) paintDew(c, L, decor, view.dewMl, dropletSprite);
+    c.restore();
+    paintGlass(c, L);
+    if (view.sealed) paintCorkSeated(c, L, decor);
+    else paintCorkLifted(c, L, decor, UNLIT);
+    c.restore();
+    c.save();
+    c.globalCompositeOperation = 'multiply';
+    c.fillStyle = rgb(envTint);
+    c.beginPath();
+    c.arc(lens.r + 1, lens.r + 1, lens.r, 0, Math.PI * 2);
+    c.fill();
+    c.restore();
+    return lensCanvas;
   }
 
   return {
-    resize(cssWidth, cssHeight, devicePixelRatio) {
+    get layout() {
+      return layout;
+    },
+
+    resize(cssWidth, cssHeight, devicePixelRatio, nextInsets = NO_INSETS) {
       const width = Math.max(1, cssWidth);
       const height = Math.max(1, cssHeight);
       // Beyond 2× the illustration gains nothing visible but costs 2.25× the pixels.
       dpr = clamp(devicePixelRatio || 1, 1, 2);
-      layout = computeJarLayout(width, height);
+      insets = nextInsets;
+      layout = computeJarLayout(width, height, insets);
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
       rebuildCaches();
+      envVersion++;
     },
 
-    render(view) {
-      if (!substrateLayer || !glassLayer || !dropletSprite) rebuildCaches();
+    renderEnvironment(view) {
+      if (!substrateLayer || !glassLayer || !corkLayer || !dropletSprite) rebuildCaches();
+      const L = layout;
+      const e = envCtx!;
+      e.setTransform(dpr, 0, 0, dpr, 0, 0);
+      e.globalCompositeOperation = 'source-over';
+      e.globalAlpha = 1;
+
+      const { tint, night } = ambientTint(view);
+      paintBackdrop(backdropCtx!, L, view, tint);
+      e.drawImage(backdrop, 0, 0, L.width, L.height);
+      paintShelfContact(e, L, tint);
+      // Behind the glass the room is painted unlit; the jar is lit as a whole below.
+      e.save();
+      jarSilhouette(e, L, view.sealed);
+      e.clip();
+      paintBackdrop(e, L, view, UNLIT);
+      e.restore();
+
+      e.save();
+      cavityPath(e, L);
+      e.clip();
+      paintCavityAir(e, L);
+      paintSubstrateBase(e, L, view.state);
+      blitLayer(e, substrateLayer!);
+      paintWaterTable(e, L, view.state);
+      paintLitter(e, L, decor, view.state);
+      paintMoss(e, L, decor, view.state);
+      paintDew(e, L, decor, view.dewMl, dropletSprite!);
+      e.restore();
+
+      blitLayer(e, glassLayer!);
+      if (view.sealed) blitLayer(e, corkLayer!);
+      paintAmbientTint(e, L, tint, night, view.sealed);
+      if (!view.sealed) {
+        paintCorkLifted(e, L, decor, tint);
+        paintOpenNeck(e, L, tint);
+      }
+      paintNightDew(e, L, decor, view.dewMl, night);
+      if (L.labels) paintLabels(e, L, view);
+
+      // Present it; the moving layer is drawn on top by renderFrame().
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
+      ctx.drawImage(env, 0, 0);
+      dirty = [];
+
+      envView = view;
+      envTint = tint;
+      envVersion++;
+      habitat = habitatFor(view.state);
+      palette = faunaPalette(tint);
+    },
+
+    renderFrame(fauna, loupe) {
+      if (!envView) return;
       const L = layout;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = 1;
+      for (const r of dirty) blitRegion(ctx, env, r, dpr);
+      dirty = [];
 
-      const { tint, night } = ambientTint(view);
-      const bounds = jarBounds(L);
-      paintBackdrop(backdropCtx!, L, view, tint);
-      ctx.drawImage(backdrop, 0, 0, L.width, L.height);
-      paintShelfContact(ctx, L, tint);
-      // Behind the glass the room is painted unlit; the jar is lit as a whole below.
-      ctx.save();
-      jarSilhouette(ctx, L, null);
-      ctx.clip();
-      paintBackdrop(ctx, L, view, UNLIT);
-      ctx.restore();
+      const area = faunaBounds(L, habitat, fauna.world);
+      if (area) {
+        ctx.save();
+        cavityPath(ctx, L);
+        ctx.clip();
+        paintFauna(ctx, L, habitat, fauna, palette);
+        ctx.restore();
+        dirty.push(area);
+      }
 
-      ctx.save();
-      cavityPath(ctx, L);
-      ctx.clip();
-      paintCavityAir(ctx, L);
-      paintSubstrateBase(ctx, L, view.state);
-      blitRegion(ctx, substrateLayer!, bounds, dpr);
-      paintWaterTable(ctx, L, view.state);
-      paintLitter(ctx, L, decor, view.state);
-      paintMoss(ctx, L, decor, view.state);
-      paintFauna(ctx, L, decor, view.state);
-      paintDew(ctx, L, decor, view.dewMl, dropletSprite!);
-      ctx.restore();
-
-      blitRegion(ctx, glassLayer!, bounds, dpr);
-      const lens = lensFor(L, view.state.detritusGrams);
-      if (lens) paintLens(ctx, L, decor, view.state, lens);
-      // The room was painted pre-lit; now light the jar and the loupe once.
-      paintAmbientTint(ctx, L, tint, night, lens);
-      paintNightDew(ctx, L, decor, view.dewMl, night, lens);
-      if (lens) paintLensBadge(ctx, lens);
-      if (L.labels) paintLabels(ctx, L, view, lens);
+      if (loupe) {
+        const lens = loupeGeometry(L, loupe);
+        paintLoupe(ctx, L, habitat, fauna, palette, lens, lensScene(lens));
+        dirty.push(loupeBounds(L, lens));
+      }
     },
 
-    describe(view) {
+    loupeGeometry(loupe) {
+      return loupeGeometry(layout, loupe);
+    },
+
+    loupeHit(loupe, x, y) {
+      const lens = loupeGeometry(layout, loupe);
+      const badge = closeBadge(lens);
+      if (Math.hypot(x - badge.x, y - badge.y) <= badge.hit) return 'close';
+      if (Math.hypot(x - lens.cx, y - lens.cy) <= lens.r) return 'lens';
+      return null;
+    },
+
+    toJarCm(x, y) {
+      return { x: (x - layout.innerLeft) / layout.scale, y: (layout.surfaceY - y) / layout.scale };
+    },
+
+    fromJarCm(x, y) {
+      return { x: layout.innerLeft + x * layout.scale, y: layout.surfaceY - y * layout.scale };
+    },
+
+    describe(view, faunaActive) {
       const { state } = view;
       const time = view.ambient > 0.25 ? 'in daylight' : view.daylight > 0 ? 'in dim light' : 'at night';
       const dew =
@@ -426,13 +605,16 @@ export function createJarRenderer(canvas: HTMLCanvasElement): JarRenderer {
             : 'The glass is clear.';
       const fauna =
         state.healthStatus === 'optimal'
-          ? 'resting on the litter'
+          ? faunaActive
+            ? 'foraging over the litter'
+            : 'resting in the litter'
           : state.healthStatus === 'hypoxic_torpor'
             ? 'curled up in torpor'
             : 'lying still in lethal anoxia';
+      const seal = view.sealed ? 'sealed' : 'open, its cork lifted off';
       return (
-        `Cutaway of the sealed jar ${time}: a moss carpet over leaf litter, soil, charcoal and clay-ball drainage, ` +
-        `with ${state.isopodCount} isopods and ${state.springtailCount} springtails ${fauna}. ${dew}`
+        `Cutaway of the ${seal} jar ${time}: a moss carpet over leaf litter, soil, charcoal and clay-ball drainage, ` +
+        `with ${state.isopodCount} pill bugs and ${state.springtailCount} springtails ${fauna}. ${dew}`
       );
     },
   };
@@ -447,25 +629,30 @@ interface Rect {
   readonly h: number;
 }
 
-/** The jar with its cork, glass and contact shadow: the only region that needs per-frame layers. */
+/** The jar with its cork (seated or lifted), glass and contact shadow. */
 function jarBounds(L: JarLayout): Rect {
   const pad = 0.35 * L.scale;
-  const x = Math.max(0, Math.floor(L.innerLeft - L.wall - pad));
-  const y = Math.max(0, Math.floor(L.corkTop - 2));
-  const right = Math.min(L.width, Math.ceil(L.innerRight + L.wall + pad));
+  const x = Math.max(0, Math.floor(L.innerLeft - L.wall - pad - 0.8 * L.scale));
+  const y = Math.max(0, Math.floor(L.corkTop - (CORK_LIFT_CM + 0.6) * L.scale));
+  const right = Math.min(L.width, Math.ceil(L.innerRight + L.wall + pad + 0.8 * L.scale));
   const bottom = Math.min(L.height, Math.ceil(L.shelfY + 0.6 * L.scale));
   return { x, y, w: right - x, h: bottom - y };
 }
 
-/** Copy one region of a full-canvas offscreen layer instead of the whole thing. */
+/** Copy one region of a full-canvas layer, snapped outward to device pixels. */
 function blitRegion(ctx: CanvasRenderingContext2D, layer: HTMLCanvasElement, r: Rect, dpr: number): void {
-  if (r.w <= 0 || r.h <= 0) return;
-  const sx = Math.min(layer.width, Math.round(r.x * dpr));
-  const sy = Math.min(layer.height, Math.round(r.y * dpr));
-  const sw = Math.min(layer.width - sx, Math.round(r.w * dpr));
-  const sh = Math.min(layer.height - sy, Math.round(r.h * dpr));
-  if (sw <= 0 || sh <= 0) return;
-  ctx.drawImage(layer, sx, sy, sw, sh, sx / dpr, sy / dpr, sw / dpr, sh / dpr);
+  const sx = Math.max(0, Math.floor(r.x * dpr));
+  const sy = Math.max(0, Math.floor(r.y * dpr));
+  const ex = Math.min(layer.width, Math.ceil((r.x + r.w) * dpr));
+  const ey = Math.min(layer.height, Math.ceil((r.y + r.h) * dpr));
+  if (ex <= sx || ey <= sy) return;
+  ctx.drawImage(layer, sx, sy, ex - sx, ey - sy, sx / dpr, sy / dpr, (ex - sx) / dpr, (ey - sy) / dpr);
+}
+
+function unionRect(a: Rect, b: Rect): Rect {
+  const x = Math.min(a.x, b.x);
+  const y = Math.min(a.y, b.y);
+  return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
 }
 
 /** Colour of the light falling on the scene, and how night-dark it is (0–1). */
@@ -481,95 +668,97 @@ function ambientTint(view: JarView): { tint: Rgb; night: number } {
 const lit = (c: Rgb, tint: Rgb): Rgb => [(c[0] * tint[0]) / 255, (c[1] * tint[1]) / 255, (c[2] * tint[2]) / 255];
 const UNLIT: Rgb = [255, 255, 255];
 
-// ─── Magnifier ───────────────────────────────────────────────────────────────
+// ─── Loupe ───────────────────────────────────────────────────────────────────
 
-/** A circular loupe showing the litter surface, where the fauna rest, enlarged. */
+/** A circular loupe: where it is drawn, how much it magnifies, and the point it inspects. */
 export interface Lens {
   readonly cx: number;
   readonly cy: number;
   readonly r: number;
   readonly zoom: number;
-  /** The point on the litter the loupe is centred on. */
   readonly fx: number;
   readonly fy: number;
 }
 
-/** Where the loupe goes: beside the jar when there is room, otherwise in the lower headspace. Pure. */
-export function lensFor(L: JarLayout, detritusGrams: number): Lens | null {
-  const s = L.scale;
-  const litterTop = L.surfaceY - litterThicknessCm(detritusGrams) * s * 0.75;
-  const fx = L.innerLeft + 2.55 * s;
-  const fy = litterTop - 0.3 * s;
-  const innerWidth = L.innerRight - L.innerLeft;
-  if (L.labels) {
-    const room = L.innerLeft - L.wall - 24;
-    const r = clamp(room / 2 - 10, 56, 118);
-    return {
-      cx: L.innerLeft - L.wall - 24 - r,
-      cy: clamp(fy - r * 0.9, r + 8, L.height - r - 48),
-      r,
-      zoom: clamp((2 * r) / (2.6 * s), 2, 4.5),
-      fx,
-      fy,
-    };
-  }
-  const r = innerWidth * 0.38;
-  if (r < 28) return null;
-  return {
-    cx: L.centerX + innerWidth * 0.06,
-    cy: L.surfaceY - 2.0 * s - r,
-    r,
-    zoom: clamp((2 * r) / (2.4 * s), 2, 4.5),
-    fx,
-    fy,
-  };
+/**
+ * Place the loupe for an inspected point: floating just above it (below, near
+ * the top), so a finger on the point never covers the magnified view. Pure.
+ */
+export function loupeGeometry(L: JarLayout, loupe: LoupeView): Lens {
+  const r = clamp(Math.min(L.width, L.height) * 0.15, 52, 104);
+  const zoom = clamp((2 * r) / (2.4 * L.scale), 2, 4.5);
+  const gap = 28;
+  const top = L.insets.top + r + 8;
+  let cy = loupe.fy - r - gap;
+  if (cy < top) cy = loupe.fy + r + gap;
+  const cx = clamp(loupe.fx, L.insets.left + r + 8, L.width - L.insets.right - r - 8);
+  cy = clamp(cy, r + 8, L.height - r - 8);
+  return { cx, cy, r, zoom, fx: loupe.fx, fy: loupe.fy };
 }
 
-function paintLens(ctx: CanvasRenderingContext2D, L: JarLayout, decor: Decor, state: TerrariumState, lens: Lens): void {
+/** The close button sits on the rim at one o'clock; its touch target is larger than its disc. */
+export function closeBadge(lens: Lens): { x: number; y: number; r: number; hit: number } {
+  const angle = -Math.PI / 4;
+  return { x: lens.cx + lens.r * Math.cos(angle), y: lens.cy + lens.r * Math.sin(angle), r: 12, hit: 24 };
+}
+
+function loupeBounds(L: JarLayout, lens: Lens): Rect {
+  const pad = 30;
+  const box = { x: lens.cx - lens.r - pad, y: lens.cy - lens.r - pad, w: 2 * (lens.r + pad), h: 2 * (lens.r + pad) };
+  const foot = lens.r / lens.zoom + 6;
+  const all = unionRect(box, { x: lens.fx - foot, y: lens.fy - foot, w: 2 * foot, h: 2 * foot });
+  const x = Math.max(0, all.x);
+  const y = Math.max(0, all.y);
+  return { x, y, w: Math.min(L.width, all.x + all.w) - x, h: Math.min(L.height, all.y + all.h) - y };
+}
+
+function paintLoupe(
+  ctx: CanvasRenderingContext2D,
+  L: JarLayout,
+  habitat: Habitat,
+  fauna: FaunaView,
+  palette: FaunaPalette,
+  lens: Lens,
+  scene: HTMLCanvasElement,
+): void {
   const { cx, cy, r, zoom, fx, fy } = lens;
 
-  // Footprint on the litter and a dashed lead to the loupe.
+  // Footprint on the scene and a dashed lead up to the lens.
   const dx = fx - cx;
   const dy = fy - cy;
   const distance = Math.hypot(dx, dy) || 1;
+  const foot = r / zoom;
   ctx.save();
-  ctx.strokeStyle = 'rgba(250,252,248,0.85)';
+  ctx.strokeStyle = 'rgba(250,252,248,0.9)';
   ctx.lineWidth = 1.25;
-  ctx.setLineDash([3, 3]);
+  if (distance > r + foot) {
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(cx + (dx / distance) * r, cy + (dy / distance) * r);
+    ctx.lineTo(fx - (dx / distance) * foot, fy - (dy / distance) * foot);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
   ctx.beginPath();
-  ctx.moveTo(cx + (dx / distance) * r, cy + (dy / distance) * r);
-  ctx.lineTo(fx - (dx / distance) * (r / zoom), fy - (dy / distance) * (r / zoom));
-  ctx.stroke();
-  ctx.setLineDash([]);
-  ctx.beginPath();
-  ctx.arc(fx, fy, r / zoom, 0, Math.PI * 2);
+  ctx.arc(fx, fy, foot, 0, Math.PI * 2);
   ctx.stroke();
   ctx.restore();
 
-  // Enlarged view, re-drawn as vectors so it stays crisp.
+  // The magnified scene, then the fauna inside it.
+  ctx.drawImage(scene, cx - r - 1, cy - r - 1, 2 * r + 2, 2 * r + 2);
   ctx.save();
   ctx.beginPath();
   ctx.arc(cx, cy, r, 0, Math.PI * 2);
   ctx.clip();
-  ctx.fillStyle = rgb(COLOR.wallBottom);
-  ctx.fillRect(cx - r, cy - r, 2 * r, 2 * r);
   ctx.translate(cx, cy);
   ctx.scale(zoom, zoom);
   ctx.translate(-fx, -fy);
-  ctx.save();
   cavityPath(ctx, L);
   ctx.clip();
-  paintCavityAir(ctx, L);
-  paintSubstrateBase(ctx, L, state);
-  paintSubstrateTexture(ctx, L, decor);
-  paintWaterTable(ctx, L, state);
-  paintLitter(ctx, L, decor, state);
-  paintMoss(ctx, L, decor, state);
-  paintFauna(ctx, L, decor, state);
-  ctx.restore();
+  paintFauna(ctx, L, habitat, fauna, palette);
   ctx.restore();
 
-  // Rim and a touch of sheen.
+  // Rim, a touch of sheen, and the two badges.
   ctx.save();
   const sheen = ctx.createLinearGradient(cx - r, cy - r, cx + r * 0.2, cy + r * 0.2);
   sheen.addColorStop(0, 'rgba(255,255,255,0.22)');
@@ -586,15 +775,10 @@ function paintLens(ctx: CanvasRenderingContext2D, L: JarLayout, decor: Decor, st
   ctx.beginPath();
   ctx.arc(cx, cy, r + 2, 0, Math.PI * 2);
   ctx.stroke();
-  ctx.restore();
-}
 
-/** Magnification badge on the loupe's rim: interface, so drawn after the lighting. */
-function paintLensBadge(ctx: CanvasRenderingContext2D, lens: Lens): void {
-  const { cx, cy, r, zoom } = lens;
-  ctx.save();
-  const label = `×${zoom.toFixed(1).replace(/\.0$/, '')}`;
   ctx.font = '700 11px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+  ctx.textBaseline = 'middle';
+  const label = `×${zoom.toFixed(1).replace(/\.0$/, '')}`;
   const width = ctx.measureText(label).width + 10;
   const bx = cx + r * 0.62 - width / 2;
   const by = cy + r * 0.62;
@@ -603,8 +787,26 @@ function paintLensBadge(ctx: CanvasRenderingContext2D, lens: Lens): void {
   ctx.roundRect(bx, by, width, 17, 8.5);
   ctx.fill();
   ctx.fillStyle = 'rgba(22,34,28,0.9)';
-  ctx.textBaseline = 'middle';
   ctx.fillText(label, bx + 5, by + 9);
+
+  const close = closeBadge(lens);
+  ctx.fillStyle = 'rgba(246,248,244,0.98)';
+  ctx.beginPath();
+  ctx.arc(close.x, close.y, close.r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(16,26,20,0.35)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(22,34,28,0.9)';
+  ctx.lineWidth = 1.75;
+  ctx.lineCap = 'round';
+  const k = close.r * 0.38;
+  ctx.beginPath();
+  ctx.moveTo(close.x - k, close.y - k);
+  ctx.lineTo(close.x + k, close.y + k);
+  ctx.moveTo(close.x + k, close.y - k);
+  ctx.lineTo(close.x - k, close.y + k);
+  ctx.stroke();
   ctx.restore();
 }
 
@@ -665,10 +867,11 @@ function rimRect(L: JarLayout): Rect {
 }
 
 /**
- * Everything that belongs to the jar (body, rim, cork, loupe) as one path. All
- * sub-paths wind the same way, so a nonzero fill covers their union exactly once.
+ * Everything that belongs to the jar (body, rim and, when sealed, the cork) as
+ * one path. All sub-paths wind the same way, so a nonzero fill covers their
+ * union exactly once.
  */
-function jarSilhouette(ctx: CanvasRenderingContext2D, L: JarLayout, lens: Lens | null): void {
+function jarSilhouette(ctx: CanvasRenderingContext2D, L: JarLayout, sealed: boolean): void {
   ctx.beginPath();
   outerPath(ctx, L);
   const rim = rimRect(L);
@@ -677,6 +880,7 @@ function jarSilhouette(ctx: CanvasRenderingContext2D, L: JarLayout, lens: Lens |
   ctx.lineTo(rim.x + rim.w, rim.y + rim.h);
   ctx.lineTo(rim.x + rim.w, rim.y);
   ctx.closePath();
+  if (!sealed) return;
   const c = corkShape(L);
   const cx = L.centerX;
   ctx.moveTo(cx + c.halfBottom, c.bottom);
@@ -686,10 +890,6 @@ function jarSilhouette(ctx: CanvasRenderingContext2D, L: JarLayout, lens: Lens |
   ctx.quadraticCurveTo(cx - c.halfTop, c.top, cx - c.halfTop, c.top + c.round);
   ctx.lineTo(cx - c.halfBottom, c.bottom);
   ctx.closePath();
-  if (lens) {
-    ctx.moveTo(lens.cx + lens.r + 2.5, lens.cy);
-    ctx.arc(lens.cx, lens.cy, lens.r + 2.5, 0, Math.PI * 2, true);
-  }
 }
 
 // ─── Static layers (rebuilt on resize) ───────────────────────────────────────
@@ -748,35 +948,8 @@ function paintSubstrateTexture(ctx: CanvasRenderingContext2D, L: JarLayout, deco
   ctx.restore();
 }
 
-function paintGlass(ctx: CanvasRenderingContext2D, L: JarLayout, decor: Decor): void {
+function paintGlass(ctx: CanvasRenderingContext2D, L: JarLayout): void {
   const s = L.scale;
-
-  // Cork stopper, seated in the mouth and standing proud of the rim.
-  const { bottom: corkBottom, halfBottom, halfTop, round } = corkShape(L);
-  ctx.save();
-  ctx.beginPath();
-  ctx.moveTo(L.centerX - halfBottom, corkBottom);
-  ctx.lineTo(L.centerX - halfTop, L.corkTop + round);
-  ctx.quadraticCurveTo(L.centerX - halfTop, L.corkTop, L.centerX - halfTop + round, L.corkTop);
-  ctx.lineTo(L.centerX + halfTop - round, L.corkTop);
-  ctx.quadraticCurveTo(L.centerX + halfTop, L.corkTop, L.centerX + halfTop, L.corkTop + round);
-  ctx.lineTo(L.centerX + halfBottom, corkBottom);
-  ctx.closePath();
-  const cork = ctx.createLinearGradient(L.centerX - halfTop, 0, L.centerX + halfTop, 0);
-  cork.addColorStop(0, rgb(COLOR.corkDark));
-  cork.addColorStop(0.35, rgb(mixRgb(COLOR.cork, [230, 200, 150], 0.35)));
-  cork.addColorStop(1, rgb(COLOR.corkDark));
-  ctx.fillStyle = cork;
-  ctx.fill();
-  ctx.clip();
-  const corkHeight = corkBottom - L.corkTop;
-  for (const grain of decor.corkGrain) {
-    ctx.fillStyle = grain.dark ? rgb([96, 64, 36], 0.55) : rgb([236, 206, 160], 0.5);
-    ctx.beginPath();
-    ctx.arc(L.centerX - halfTop + grain.x * 2 * halfTop, L.corkTop + grain.y * corkHeight, Math.max(0.6, grain.r * s), 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.restore();
 
   // Glass walls: the band between the outer and inner surfaces, seen edge-on.
   ctx.save();
@@ -824,6 +997,102 @@ function paintGlass(ctx: CanvasRenderingContext2D, L: JarLayout, decor: Decor): 
   highlight(L.innerRight - 1.0 * s, L.innerRight - 0.6 * s, 0.14);
 }
 
+/** The cork seated in the mouth (sealed). */
+function paintCorkSeated(ctx: CanvasRenderingContext2D, L: JarLayout, decor: Decor): void {
+  const s = L.scale;
+  // Cork stopper, seated in the mouth and standing proud of the rim.
+  const { bottom: corkBottom, halfBottom, halfTop, round } = corkShape(L);
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(L.centerX - halfBottom, corkBottom);
+  ctx.lineTo(L.centerX - halfTop, L.corkTop + round);
+  ctx.quadraticCurveTo(L.centerX - halfTop, L.corkTop, L.centerX - halfTop + round, L.corkTop);
+  ctx.lineTo(L.centerX + halfTop - round, L.corkTop);
+  ctx.quadraticCurveTo(L.centerX + halfTop, L.corkTop, L.centerX + halfTop, L.corkTop + round);
+  ctx.lineTo(L.centerX + halfBottom, corkBottom);
+  ctx.closePath();
+  const cork = ctx.createLinearGradient(L.centerX - halfTop, 0, L.centerX + halfTop, 0);
+  cork.addColorStop(0, rgb(COLOR.corkDark));
+  cork.addColorStop(0.35, rgb(mixRgb(COLOR.cork, [230, 200, 150], 0.35)));
+  cork.addColorStop(1, rgb(COLOR.corkDark));
+  ctx.fillStyle = cork;
+  ctx.fill();
+  ctx.clip();
+  const corkHeight = corkBottom - L.corkTop;
+  for (const grain of decor.corkGrain) {
+    ctx.fillStyle = grain.dark ? rgb([96, 64, 36], 0.55) : rgb([236, 206, 160], 0.5);
+    ctx.beginPath();
+    ctx.arc(L.centerX - halfTop + grain.x * 2 * halfTop, L.corkTop + grain.y * corkHeight, Math.max(0.6, grain.r * s), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+}
+
+/**
+ * The cork lifted off and propped at an angle above the open mouth. Painted
+ * with the room's light already applied, like the backdrop.
+ */
+function paintCorkLifted(ctx: CanvasRenderingContext2D, L: JarLayout, decor: Decor, tint: Rgb): void {
+  const s = L.scale;
+  const c = corkShape(L);
+  const pivotX = L.centerX + c.halfTop;
+  const pivotY = c.bottom;
+  ctx.save();
+  ctx.translate(0, -CORK_LIFT_CM * s);
+  ctx.translate(pivotX, pivotY);
+  ctx.rotate(-0.16);
+  ctx.translate(-pivotX, -pivotY);
+  ctx.beginPath();
+  ctx.moveTo(L.centerX - c.halfBottom, c.bottom);
+  ctx.lineTo(L.centerX - c.halfTop, c.top + c.round);
+  ctx.quadraticCurveTo(L.centerX - c.halfTop, c.top, L.centerX - c.halfTop + c.round, c.top);
+  ctx.lineTo(L.centerX + c.halfTop - c.round, c.top);
+  ctx.quadraticCurveTo(L.centerX + c.halfTop, c.top, L.centerX + c.halfTop, c.top + c.round);
+  ctx.lineTo(L.centerX + c.halfBottom, c.bottom);
+  ctx.closePath();
+  const fill = ctx.createLinearGradient(L.centerX - c.halfTop, 0, L.centerX + c.halfTop, 0);
+  fill.addColorStop(0, rgb(lit(COLOR.corkDark, tint)));
+  fill.addColorStop(0.35, rgb(lit(mixRgb(COLOR.cork, [230, 200, 150], 0.35), tint)));
+  fill.addColorStop(1, rgb(lit(COLOR.corkDark, tint)));
+  ctx.fillStyle = fill;
+  ctx.shadowColor = 'rgba(0,0,0,0.25)';
+  ctx.shadowBlur = 0.4 * s;
+  ctx.shadowOffsetY = 0.15 * s;
+  ctx.fill();
+  ctx.shadowColor = 'transparent';
+  ctx.clip();
+  const height = c.bottom - c.top;
+  for (const grain of decor.corkGrain) {
+    ctx.fillStyle = grain.dark ? rgb(lit([96, 64, 36], tint), 0.55) : rgb(lit([236, 206, 160], tint), 0.5);
+    ctx.beginPath();
+    ctx.arc(L.centerX - c.halfTop + grain.x * 2 * c.halfTop, c.top + grain.y * height, Math.max(0.6, grain.r * s), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/** Faint wisps of moist air curling out of the gaps beside the lifted cork. */
+function paintOpenNeck(ctx: CanvasRenderingContext2D, L: JarLayout, tint: Rgb): void {
+  const s = L.scale;
+  ctx.save();
+  ctx.strokeStyle = rgb(lit(COLOR.wisp, tint), 0.45);
+  ctx.lineWidth = Math.max(1, 0.06 * s);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  for (const [x0, out] of [
+    [L.innerLeft + 0.5 * s, -1],
+    [L.innerLeft + 1.4 * s, -1],
+    [L.innerRight - 0.5 * s, 1],
+  ] as const) {
+    const y0 = L.mouthTop - 0.1 * s;
+    ctx.moveTo(x0, y0);
+    ctx.bezierCurveTo(x0 + out * 0.3 * s, y0 - 0.7 * s, x0 + out * 1.1 * s, y0 - 0.5 * s, x0 + out * 1.3 * s, y0 - 1.4 * s);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
 function makeDropletSprite(size: number): HTMLCanvasElement {
   const sprite = document.createElement('canvas');
   sprite.width = size;
@@ -847,7 +1116,7 @@ function makeDropletSprite(size: number): HTMLCanvasElement {
   return sprite;
 }
 
-// ─── Per-frame layers ────────────────────────────────────────────────────────
+// ─── Environment layers ──────────────────────────────────────────────────────
 
 function paintBackdrop(ctx: CanvasRenderingContext2D, L: JarLayout, view: JarView, tint: Rgb): void {
   const wall = ctx.createLinearGradient(0, 0, 0, L.shelfY);
@@ -932,10 +1201,6 @@ function paintWaterTable(ctx: CanvasRenderingContext2D, L: JarLayout, state: Ter
   ctx.fillRect(L.innerLeft, level, L.innerRight - L.innerLeft, Math.max(1, 0.04 * L.scale));
 }
 
-function litterThicknessCm(detritusGrams: number): number {
-  return 0.12 + 0.32 * clamp(detritusGrams / BASELINE_DETRITUS_G, 0, 2.5) ** 0.7;
-}
-
 function paintLitter(ctx: CanvasRenderingContext2D, L: JarLayout, decor: Decor, state: TerrariumState): void {
   const s = L.scale;
   const amount = clamp(state.detritusGrams / BASELINE_DETRITUS_G, 0, 3);
@@ -958,11 +1223,6 @@ function paintLitter(ctx: CanvasRenderingContext2D, L: JarLayout, decor: Decor, 
     }
     ctx.fill();
   }
-}
-
-function mossHeightCm(mossGrams: number): number {
-  const vigor = clamp(mossGrams / BASELINE_MOSS_FRESH_G, 0, 3);
-  return 1.25 * (0.45 + 0.55 * Math.sqrt(vigor));
 }
 
 function paintMoss(ctx: CanvasRenderingContext2D, L: JarLayout, decor: Decor, state: TerrariumState): void {
@@ -1075,165 +1335,6 @@ function paintMoss(ctx: CanvasRenderingContext2D, L: JarLayout, decor: Decor, st
   }
 }
 
-function paintFauna(ctx: CanvasRenderingContext2D, L: JarLayout, decor: Decor, state: TerrariumState): void {
-  const s = L.scale;
-  const litterTop = L.surfaceY - litterThicknessCm(state.detritusGrams) * s * 0.75;
-  const pose = state.healthStatus;
-
-  // Springtails (~1.6 mm, drawn at twice life size).
-  const springtailCount = Math.min(state.springtailCount, decor.springtails.length);
-  for (let i = 0; i < springtailCount; i++) {
-    const spot = decor.springtails[i]!;
-    const x = L.innerLeft + spot.x * s;
-    const y = spot.zone === 'litter' ? litterTop + spot.y * s : spot.zone === 'soil' ? L.surfaceY + spot.y * s : litterTop + spot.y * s;
-    drawSpringtail(ctx, x, y, s, spot.angle, pose, spot.zone === 'soil' ? 0.75 : 1);
-  }
-
-  // Isopods (~1.35× life size) resting on the litter.
-  const isopodSpots = [
-    { x: 2.4, facing: 1 as const },
-    { x: 6.9, facing: -1 as const },
-    { x: 4.7, facing: 1 as const },
-    { x: 8.3, facing: -1 as const },
-    { x: 1.2, facing: 1 as const },
-  ];
-  for (let i = 0; i < Math.min(state.isopodCount, isopodSpots.length); i++) {
-    const spot = isopodSpots[i]!;
-    drawIsopod(ctx, L.innerLeft + spot.x * s, litterTop, s, spot.facing, pose);
-  }
-}
-
-function drawIsopod(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  ground: number,
-  s: number,
-  facing: 1 | -1,
-  pose: HealthStatus,
-): void {
-  const len = 1.35 * s;
-  const tall = 0.42 * s;
-  const line = Math.max(0.6, 0.035 * s);
-  ctx.save();
-  ctx.translate(x, ground);
-  ctx.scale(facing, 1);
-
-  if (pose === 'hypoxic_torpor') {
-    // Rolled into a defensive ball, as pill bugs do when they shut down.
-    const r = 0.4 * s;
-    const g = ctx.createRadialGradient(-r * 0.3, -r * 1.35, r * 0.1, 0, -r, r);
-    g.addColorStop(0, rgb(mixRgb(COLOR.isopod, [210, 212, 218], 0.45)));
-    g.addColorStop(1, rgb(COLOR.isopodShade));
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(0, -r, r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = rgb(COLOR.isopodShade, 0.9);
-    ctx.lineWidth = line;
-    ctx.beginPath();
-    for (let i = 1; i <= 4; i++) {
-      const ring = r * (i / 4.6);
-      const start = -Math.PI * 0.95;
-      ctx.moveTo(ring * Math.cos(start), -r + ring * Math.sin(start));
-      ctx.arc(0, -r, ring, start, -Math.PI * 0.05);
-    }
-    ctx.stroke();
-    ctx.restore();
-    return;
-  }
-
-  const dead = pose === 'lethal_anoxia';
-  const body = dead ? COLOR.dead : COLOR.isopod;
-  const shade = dead ? mixRgb(COLOR.dead, [80, 80, 80], 0.5) : COLOR.isopodShade;
-  if (dead) {
-    // On its back: pale underside up, legs in the air.
-    ctx.translate(0, -tall);
-    ctx.scale(1, -1);
-  }
-
-  // Legs.
-  ctx.strokeStyle = rgb(shade);
-  ctx.lineWidth = line;
-  ctx.beginPath();
-  for (let i = 0; i < 7; i++) {
-    const lx = -len / 2 + len * (0.2 + i * 0.1);
-    ctx.moveTo(lx, -0.04 * s);
-    ctx.lineTo(lx + 0.07 * s, 0.05 * s);
-  }
-  ctx.stroke();
-
-  // Segmented dome.
-  const g = ctx.createLinearGradient(0, -tall, 0, 0);
-  g.addColorStop(0, rgb(mixRgb(body, [226, 228, 232], 0.35)));
-  g.addColorStop(1, rgb(shade));
-  ctx.fillStyle = g;
-  ctx.beginPath();
-  ctx.ellipse(0, 0, len / 2, tall, 0, Math.PI, Math.PI * 2);
-  ctx.closePath();
-  ctx.fill();
-  ctx.strokeStyle = rgb(shade, 0.85);
-  ctx.beginPath();
-  for (let i = 1; i <= 7; i++) {
-    const sx = -len / 2 + (len * i) / 8.2;
-    const k = sx / (len / 2);
-    ctx.moveTo(sx, 0);
-    ctx.lineTo(sx + 0.04 * s, -tall * Math.sqrt(Math.max(0, 1 - k * k)) * 0.98);
-  }
-  ctx.stroke();
-
-  // Head, antennae and tail uropods.
-  ctx.fillStyle = rgb(shade);
-  ctx.beginPath();
-  ctx.ellipse(len / 2 - 0.02 * s, -0.09 * s, 0.13 * s, 0.1 * s, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = rgb(shade);
-  ctx.lineWidth = line;
-  ctx.beginPath();
-  ctx.moveTo(len / 2 + 0.06 * s, -0.12 * s);
-  ctx.quadraticCurveTo(len / 2 + 0.35 * s, -0.42 * s, len / 2 + 0.55 * s, -0.12 * s);
-  ctx.moveTo(len / 2 + 0.04 * s, -0.08 * s);
-  ctx.quadraticCurveTo(len / 2 + 0.3 * s, -0.25 * s, len / 2 + 0.5 * s, 0.0);
-  ctx.moveTo(-len / 2 + 0.02 * s, -0.05 * s);
-  ctx.lineTo(-len / 2 - 0.16 * s, -0.02 * s);
-  ctx.stroke();
-  ctx.restore();
-}
-
-function drawSpringtail(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  s: number,
-  angle: number,
-  pose: HealthStatus,
-  opacity: number,
-): void {
-  const len = 0.16 * 2 * s; // drawn at twice life size
-  const girth = len * 0.32;
-  const color = pose === 'lethal_anoxia' ? COLOR.dead : COLOR.springtail;
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(pose === 'lethal_anoxia' ? 0 : angle);
-  ctx.globalAlpha = opacity * (pose === 'hypoxic_torpor' ? 0.65 : 1);
-  ctx.fillStyle = rgb(color);
-  ctx.beginPath();
-  ctx.ellipse(0, 0, len / 2, girth / 2, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = rgb(mixRgb(color, [60, 60, 60], 0.55));
-  ctx.beginPath();
-  ctx.arc(len / 2, 0, girth * 0.38, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = rgb(color, 0.9);
-  ctx.lineWidth = Math.max(0.5, 0.012 * s);
-  ctx.beginPath();
-  ctx.moveTo(len / 2, 0);
-  ctx.lineTo(len / 2 + len * 0.45, -girth * 0.9);
-  ctx.moveTo(len / 2, 0);
-  ctx.lineTo(len / 2 + len * 0.42, girth * 0.7);
-  ctx.stroke();
-  ctx.restore();
-}
-
 function paintDew(ctx: CanvasRenderingContext2D, L: JarLayout, decor: Decor, dewMl: number, sprite: HTMLCanvasElement): void {
   const s = L.scale;
   const amount = dewCoverage(dewMl);
@@ -1283,18 +1384,14 @@ function dewCoverage(dewMl: number): number {
  * At night the multiply tint swallows the dew, so add back faint glints and
  * haze — a dark room's last light catching the droplets.
  */
-function paintNightDew(ctx: CanvasRenderingContext2D, L: JarLayout, decor: Decor, dewMl: number, night: number, lens: Lens | null): void {
+function paintNightDew(ctx: CanvasRenderingContext2D, L: JarLayout, decor: Decor, dewMl: number, night: number): void {
   const amount = dewCoverage(dewMl);
   if (amount <= 0.002 || night <= 0.02) return;
   const s = L.scale;
   const mossTop = L.surfaceY - 1.6 * s;
   ctx.save();
   cavityPath(ctx, L);
-  if (lens) {
-    ctx.moveTo(lens.cx + lens.r + 3, lens.cy);
-    ctx.arc(lens.cx, lens.cy, lens.r + 3, 0, Math.PI * 2);
-  }
-  ctx.clip('evenodd');
+  ctx.clip();
   ctx.globalCompositeOperation = 'screen';
   const fog = smooth(0, 0.55, amount);
   ctx.fillStyle = `rgba(120,140,190,${(0.16 * fog * night).toFixed(3)})`;
@@ -1314,12 +1411,12 @@ function paintNightDew(ctx: CanvasRenderingContext2D, L: JarLayout, decor: Decor
   ctx.restore();
 }
 
-/** Light the jar region by multiplying it with the colour of the ambient light. */
-function paintAmbientTint(ctx: CanvasRenderingContext2D, L: JarLayout, tint: Rgb, night: number, lens: Lens | null): void {
+/** Light the jar by multiplying it with the colour of the ambient light. */
+function paintAmbientTint(ctx: CanvasRenderingContext2D, L: JarLayout, tint: Rgb, night: number, sealed: boolean): void {
   ctx.save();
   ctx.globalCompositeOperation = 'multiply';
   ctx.fillStyle = rgb(tint);
-  jarSilhouette(ctx, L, lens);
+  jarSilhouette(ctx, L, sealed);
   ctx.fill('nonzero');
   ctx.restore();
 
@@ -1336,7 +1433,7 @@ function paintAmbientTint(ctx: CanvasRenderingContext2D, L: JarLayout, tint: Rgb
   }
 }
 
-function paintLabels(ctx: CanvasRenderingContext2D, L: JarLayout, view: JarView, lens: Lens | null): void {
+function paintLabels(ctx: CanvasRenderingContext2D, L: JarLayout, view: JarView): void {
   const s = L.scale;
   const light = clamp(view.ambient, 0, 1);
   const onLight = smooth(0, 0.42, light) > 0.5;
@@ -1346,7 +1443,9 @@ function paintLabels(ctx: CanvasRenderingContext2D, L: JarLayout, view: JarView,
   const mossTop = L.surfaceY - mossHeightCm(view.state.mossBiomassGrams) * s;
 
   const items: Array<{ y: number; title: string; sub: string }> = [
-    { y: (L.corkTop + L.mouthTop) / 2, title: 'Cork seal', sub: 'airtight' },
+    view.sealed
+      ? { y: (L.corkTop + L.mouthTop) / 2, title: 'Cork seal', sub: 'airtight' }
+      : { y: L.mouthTop + 0.2 * s, title: 'Open neck', sub: 'trading air with the room' },
     { y: L.innerTop + 2.6 * s, title: 'Dew film', sub: `${view.state.condensedWaterMl.toFixed(2)} mL` },
     { y: (L.innerTop + mossTop) / 2 + 3 * s, title: 'Headspace', sub: '1.5 L of air' },
     { y: mossTop + 0.35 * s, title: 'Moss carpet', sub: `${view.state.mossBiomassGrams.toFixed(2)} g` },
@@ -1356,16 +1455,16 @@ function paintLabels(ctx: CanvasRenderingContext2D, L: JarLayout, view: JarView,
     { y: (L.drainageTop + L.innerBottom) / 2, title: 'Clay-ball drainage', sub: 'LECA' },
   ];
 
-  // Stack labels downwards without overlap, then pull them back inside the canvas.
+  // Stack labels downwards without overlap, then pull them back above the floating controls.
   const gap = 30;
+  const floor = L.height - L.insets.bottom - 16;
   const placed = items.map((item) => ({ ...item, labelY: item.y }));
   for (let i = 1; i < placed.length; i++) {
     placed[i]!.labelY = Math.max(placed[i]!.labelY, placed[i - 1]!.labelY + gap);
   }
-  const overflow = placed[placed.length - 1]!.labelY - (L.height - 16);
-  if (overflow > 0) {
+  if (placed[placed.length - 1]!.labelY > floor) {
     for (let i = placed.length - 1; i >= 0; i--) {
-      const limit = i === placed.length - 1 ? L.height - 16 : placed[i + 1]!.labelY - gap;
+      const limit = i === placed.length - 1 ? floor : placed[i + 1]!.labelY - gap;
       placed[i]!.labelY = Math.min(placed[i]!.labelY, limit);
     }
   }
@@ -1373,7 +1472,6 @@ function paintLabels(ctx: CanvasRenderingContext2D, L: JarLayout, view: JarView,
   const anchorX = L.innerRight - 0.35 * s;
   const textX = L.innerRight + L.wall + 34;
   ctx.save();
-  ctx.font = '600 12px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
   ctx.textBaseline = 'middle';
   for (const item of placed) {
     ctx.strokeStyle = leader;
@@ -1394,22 +1492,239 @@ function paintLabels(ctx: CanvasRenderingContext2D, L: JarLayout, view: JarView,
     ctx.font = '11px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
     ctx.fillText(item.sub, textX, item.labelY + 8);
   }
+  ctx.restore();
+}
 
-  // Caption under the loupe.
-  if (lens) {
-    ctx.textAlign = 'center';
-    ctx.fillStyle = ink;
-    ctx.font = '600 12px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
-    ctx.fillText('Litter surface', lens.cx, lens.cy + lens.r + 18);
-    ctx.fillStyle = faint;
-    ctx.font = '11px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
-    const fauna =
-      view.state.healthStatus === 'optimal'
-        ? 'resting'
-        : view.state.healthStatus === 'hypoxic_torpor'
-          ? 'curled up in torpor'
-          : 'no longer moving';
-    ctx.fillText(`${view.state.isopodCount} isopods, ${view.state.springtailCount} springtails ${fauna}`, lens.cx, lens.cy + lens.r + 33);
+// ─── Fauna ───────────────────────────────────────────────────────────────────
+
+interface FaunaPalette {
+  readonly body: Rgb;
+  readonly bodyLight: Rgb;
+  readonly shade: Rgb;
+  readonly springtail: Rgb;
+  readonly springtailHead: Rgb;
+  readonly dead: Rgb;
+  readonly deadShade: Rgb;
+}
+
+/** Fauna are drawn over the lit scene, so their colours are lit by the same tint. */
+function faunaPalette(tint: Rgb): FaunaPalette {
+  return {
+    body: lit(COLOR.isopod, tint),
+    bodyLight: lit(mixRgb(COLOR.isopod, [226, 228, 232], 0.4), tint),
+    shade: lit(COLOR.isopodShade, tint),
+    springtail: lit(COLOR.springtail, tint),
+    springtailHead: lit(mixRgb(COLOR.springtail, [60, 60, 60], 0.55), tint),
+    dead: lit(COLOR.dead, tint),
+    deadShade: lit(mixRgb(COLOR.dead, [80, 80, 80], 0.5), tint),
+  };
+}
+
+/** Screen rectangle holding every animal this frame (with room for legs, antennae and hops). */
+function faunaBounds(L: JarLayout, habitat: Habitat, world: FaunaWorld): Rect | null {
+  if (world.isopods.length === 0 && world.springtails.length === 0) return null;
+  const s = L.scale;
+  let x0 = Infinity;
+  let x1 = -Infinity;
+  let y0 = Infinity;
+  let y1 = -Infinity;
+  for (const iso of world.isopods) {
+    x0 = Math.min(x0, iso.x - ISOPOD_LENGTH_CM);
+    x1 = Math.max(x1, iso.x + ISOPOD_LENGTH_CM);
+    y0 = Math.min(y0, habitat.litterTop - 0.3);
+    y1 = Math.max(y1, habitat.litterTop + ISOPOD_HEIGHT_CM + 0.7);
   }
+  for (const st of world.springtails) {
+    x0 = Math.min(x0, st.x - 0.6);
+    x1 = Math.max(x1, st.x + 0.6);
+    y0 = Math.min(y0, st.y - 0.6);
+    y1 = Math.max(y1, st.y + 0.6);
+  }
+  const left = L.innerLeft + x0 * s;
+  const right = L.innerLeft + x1 * s;
+  const top = L.surfaceY - y1 * s;
+  const bottom = L.surfaceY - y0 * s;
+  return { x: Math.floor(left) - 2, y: Math.floor(top) - 2, w: Math.ceil(right - left) + 4, h: Math.ceil(bottom - top) + 4 };
+}
+
+function paintFauna(ctx: CanvasRenderingContext2D, L: JarLayout, habitat: Habitat, fauna: FaunaView, palette: FaunaPalette): void {
+  const s = L.scale;
+  const dead = fauna.health === 'lethal_anoxia';
+  for (const st of fauna.world.springtails) {
+    drawSpringtail(
+      ctx,
+      L.innerLeft + st.x * s,
+      L.surfaceY - st.y * s,
+      s,
+      -st.angle,
+      fauna.health,
+      st.zone === 'soil' ? 0.75 : 1,
+      palette,
+    );
+  }
+  const ground = L.surfaceY - habitat.litterTop * s;
+  for (const iso of fauna.world.isopods) {
+    drawIsopod(ctx, L.innerLeft + iso.x * s, ground, s, iso.facing, iso.curl, dead, iso.gait, iso.mode === 'walking', palette);
+  }
+}
+
+function drawIsopod(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  ground: number,
+  s: number,
+  facing: 1 | -1,
+  curl: number,
+  dead: boolean,
+  gait: number,
+  walking: boolean,
+  p: FaunaPalette,
+): void {
+  const len = ISOPOD_LENGTH_CM * s;
+  const tall = ISOPOD_HEIGHT_CM * s;
+  const line = Math.max(0.6, 0.035 * s);
+  ctx.save();
+  ctx.translate(x, ground);
+  ctx.scale(facing, 1);
+
+  if (dead) {
+    // On its back: pale underside up, legs in the air.
+    ctx.translate(0, -tall);
+    ctx.scale(1, -1);
+    drawIsopodBody(ctx, len, tall, line, s, p.dead, p.deadShade, p.deadShade, 0, false);
+    ctx.restore();
+    return;
+  }
+
+  if (curl < 0.999) {
+    // Unrolling: the body lengthens back out from the sphere.
+    ctx.save();
+    ctx.globalAlpha = 1 - curl;
+    ctx.scale(1 - 0.45 * curl, 1);
+    drawIsopodBody(ctx, len, tall, line, s, p.bodyLight, p.body, p.shade, gait, walking);
+    ctx.restore();
+  }
+  if (curl > 0.001) {
+    // Conglobated: a closed, armoured sphere.
+    const r = 0.4 * s * (0.8 + 0.2 * curl);
+    ctx.save();
+    ctx.globalAlpha = curl;
+    const g = ctx.createRadialGradient(-r * 0.3, -r * 1.35, r * 0.1, 0, -r, r);
+    g.addColorStop(0, rgb(p.bodyLight));
+    g.addColorStop(1, rgb(p.shade));
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, -r, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = rgb(p.shade, 0.9);
+    ctx.lineWidth = line;
+    ctx.beginPath();
+    for (let i = 1; i <= 4; i++) {
+      const ring = r * (i / 4.6);
+      const start = -Math.PI * 0.95;
+      ctx.moveTo(ring * Math.cos(start), -r + ring * Math.sin(start));
+      ctx.arc(0, -r, ring, start, -Math.PI * 0.05);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+/** Legs, segmented dome, head, antennae and uropods, facing +x with the ground at y = 0. */
+function drawIsopodBody(
+  ctx: CanvasRenderingContext2D,
+  len: number,
+  tall: number,
+  line: number,
+  s: number,
+  light: Rgb,
+  body: Rgb,
+  shade: Rgb,
+  gait: number,
+  walking: boolean,
+): void {
+  // Legs, rippling front to back while it walks.
+  ctx.strokeStyle = rgb(shade);
+  ctx.lineWidth = line;
+  ctx.beginPath();
+  for (let i = 0; i < 7; i++) {
+    const lx = -len / 2 + len * (0.2 + i * 0.1);
+    const swing = walking ? Math.sin(gait * 16 + i * 1.7) * 0.05 * s : 0;
+    ctx.moveTo(lx, -0.04 * s);
+    ctx.lineTo(lx + 0.07 * s + swing, 0.05 * s);
+  }
+  ctx.stroke();
+
+  const g = ctx.createLinearGradient(0, -tall, 0, 0);
+  g.addColorStop(0, rgb(light));
+  g.addColorStop(0.5, rgb(body));
+  g.addColorStop(1, rgb(shade));
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, len / 2, tall, 0, Math.PI, Math.PI * 2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = rgb(shade, 0.85);
+  ctx.beginPath();
+  for (let i = 1; i <= 7; i++) {
+    const sx = -len / 2 + (len * i) / 8.2;
+    const k = sx / (len / 2);
+    ctx.moveTo(sx, 0);
+    ctx.lineTo(sx + 0.04 * s, -tall * Math.sqrt(Math.max(0, 1 - k * k)) * 0.98);
+  }
+  ctx.stroke();
+
+  ctx.fillStyle = rgb(shade);
+  ctx.beginPath();
+  ctx.ellipse(len / 2 - 0.02 * s, -0.09 * s, 0.13 * s, 0.1 * s, 0, 0, Math.PI * 2);
+  ctx.fill();
+  const twitch = walking ? Math.sin(gait * 7) * 0.05 * s : 0;
+  ctx.strokeStyle = rgb(shade);
+  ctx.lineWidth = line;
+  ctx.beginPath();
+  ctx.moveTo(len / 2 + 0.06 * s, -0.12 * s);
+  ctx.quadraticCurveTo(len / 2 + 0.35 * s, -0.42 * s + twitch, len / 2 + 0.55 * s, -0.12 * s + twitch);
+  ctx.moveTo(len / 2 + 0.04 * s, -0.08 * s);
+  ctx.quadraticCurveTo(len / 2 + 0.3 * s, -0.25 * s - twitch, len / 2 + 0.5 * s, 0.0);
+  ctx.moveTo(-len / 2 + 0.02 * s, -0.05 * s);
+  ctx.lineTo(-len / 2 - 0.16 * s, -0.02 * s);
+  ctx.stroke();
+}
+
+function drawSpringtail(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  s: number,
+  angle: number,
+  health: HealthStatus,
+  opacity: number,
+  p: FaunaPalette,
+): void {
+  const len = SPRINGTAIL_LENGTH_CM * 2 * s; // drawn at twice life size
+  const girth = len * 0.32;
+  const dead = health === 'lethal_anoxia';
+  const color = dead ? p.dead : p.springtail;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(dead ? 0 : angle);
+  ctx.globalAlpha = opacity * (health === 'hypoxic_torpor' ? 0.65 : 1);
+  ctx.fillStyle = rgb(color);
+  ctx.beginPath();
+  ctx.ellipse(0, 0, len / 2, girth / 2, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = rgb(dead ? p.deadShade : p.springtailHead);
+  ctx.beginPath();
+  ctx.arc(len / 2, 0, girth * 0.38, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = rgb(color, 0.9);
+  ctx.lineWidth = Math.max(0.5, 0.012 * s);
+  ctx.beginPath();
+  ctx.moveTo(len / 2, 0);
+  ctx.lineTo(len / 2 + len * 0.45, -girth * 0.9);
+  ctx.moveTo(len / 2, 0);
+  ctx.lineTo(len / 2 + len * 0.42, girth * 0.7);
+  ctx.stroke();
   ctx.restore();
 }

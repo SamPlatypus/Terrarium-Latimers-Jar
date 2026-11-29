@@ -1,14 +1,15 @@
 /**
- * Latimer's Jar — status panel and playback controls.
+ * Latimer's Jar — floating controls and the telemetry drawer.
  *
- * A small set of DOM components (readout rows, gauges, segmented radio groups)
- * composed into three regions: the top bar (name + clock), the field log
- * (readouts) and the dock (transport + speed). The HUD owns no simulation
- * state: it renders a view model and reports user intent through callbacks.
+ * Plain-DOM components composed into four regions over the full-screen jar:
+ *  - the top overlay: the name, the Loupe toggle and the Telemetry toggle;
+ *  - the playback pill: play/pause, the clock and the speed;
+ *  - the drawer: health, trend sparklines, pools, light, jar controls
+ *    (unseal, step, reset) and the conservation ledger;
+ *  - a scrim that closes the drawer when tapped.
+ * The HUD owns no simulation state: it renders a view model and reports intent.
  */
 import {
-  CONDENSATE_BEADING_ML,
-  CONDENSATE_MAX_ML,
   HYPOXIC_TORPOR_ENTER_O2_PPM,
   LETHAL_ANOXIA_ENTER_O2_PPM,
   LIGHT_LEVELS,
@@ -23,9 +24,11 @@ import {
   type HealthStatus,
   type LedgerDrift,
   type MassLedger,
+  type StepFluxes,
   type TerrariumState,
 } from '../simulation/engine';
 import { SPEED_PRESETS, type SpeedPreset } from '../playback';
+import { createTrendsPanel, type TelemetryHistory, type TrendsPanel } from './sparklines';
 
 // ─── View model & callbacks ──────────────────────────────────────────────────
 
@@ -35,32 +38,46 @@ export interface HudView {
   /** Net change in headspace CO₂ over the latest simulated interval, or null if none ran. */
   readonly co2TrendPpmPerHour: number | null;
   readonly ledger: MassLedger;
-  /** Relative change of each conserved total since the jar was (re)sealed. */
+  /** Imbalance of each conserved total since sealing, net of what crossed the open neck. */
   readonly drift: LedgerDrift;
+  /** Everything exchanged with the room since the jar was last reset. */
+  readonly boundary: StepFluxes;
   readonly playing: boolean;
   readonly speed: SpeedPreset;
   /** Fraction of the requested speed the device is achieving (1 = keeping up). */
   readonly achievedSpeedRatio: number;
   readonly lightName: LightLevelName;
+  readonly sealed: boolean;
 }
 
 export interface HudCallbacks {
   onTogglePlay(): void;
+  onSpeedChange(speedId: string): void;
   onStepHour(): void;
   onReset(): void;
-  onSpeedChange(speedId: string): void;
   onLightChange(light: LightLevelName): void;
+  onToggleSeal(): void;
+  onToggleDrawer(): void;
+  onToggleLoupe(): void;
 }
 
 export interface HudRegions {
+  readonly app: HTMLElement;
   readonly top: HTMLElement;
-  readonly log: HTMLElement;
-  readonly dock: HTMLElement;
+  readonly pill: HTMLElement;
+  readonly drawer: HTMLElement;
+  readonly scrim: HTMLElement;
 }
 
 export interface Hud {
   update(view: HudView): void;
-  destroy(): void;
+  /** Redraw the sparklines if the drawer is showing them. */
+  updateTrends(state: TerrariumState, co2PpmPerHour: number | null): void;
+  setDrawerOpen(open: boolean): void;
+  setLoupeActive(active: boolean): void;
+  /** Speak a short status message to assistive technology. */
+  announce(text: string): void;
+  readonly trends: TrendsPanel;
 }
 
 // ─── Tiny DOM helpers ────────────────────────────────────────────────────────
@@ -96,6 +113,11 @@ const ICONS = {
     '<path d="M12 4.5V1.8L7.4 6.2l4.6 4.4V7.5a5 5 0 1 1-5 5H4a8 8 0 1 0 8-8z"/>',
   sun: '<circle cx="12" cy="12" r="4.2"/><path d="M12 1.8v3M12 19.2v3M1.8 12h3M19.2 12h3M4.8 4.8l2.1 2.1M17.1 17.1l2.1 2.1M4.8 19.2l2.1-2.1M17.1 6.9l2.1-2.1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none"/>',
   moon: '<path d="M15.5 3.2a8.8 8.8 0 1 0 5.3 13.6A7.4 7.4 0 0 1 15.5 3.2z"/>',
+  loupe:
+    '<circle cx="10.5" cy="10.5" r="6.2" fill="none" stroke="currentColor" stroke-width="2.1"/><path d="M15.2 15.2l5.6 5.6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>',
+  telemetry:
+    '<path d="M3 17.5l5-6.5 4 3.2 5-7.2 4 4.5" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>',
+  close: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>',
   lapse:
     '<path d="M6 3h12v2.2c0 2.7-1.9 4.6-4.2 6.8 2.3 2.2 4.2 4.1 4.2 6.8V21H6v-2.2c0-2.7 1.9-4.6 4.2-6.8C7.9 9.8 6 7.9 6 5.2z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M9 19.2h6c-.3-1.2-1.4-2.3-3-3.7-1.6 1.4-2.7 2.5-3 3.7z"/>',
 };
@@ -156,7 +178,7 @@ export function formatTrend(ppmPerHour: number | null): string {
 }
 
 export function healthCopy(state: TerrariumState): { title: string; detail: string } {
-  const fauna = `${state.isopodCount} isopods and ${state.springtailCount} springtails`;
+  const fauna = `${state.isopodCount} pill bugs and ${state.springtailCount} springtails`;
   const status: HealthStatus = state.healthStatus;
   switch (status) {
     case 'optimal':
@@ -295,23 +317,72 @@ function group(title: string, columns: number, rows: Child[], ...after: Child[])
 
 // ─── The HUD ─────────────────────────────────────────────────────────────────
 
-export function createHud(regions: HudRegions, callbacks: HudCallbacks): Hud {
-  // Top bar: name and the simulation clock.
+export function createHud(regions: HudRegions, callbacks: HudCallbacks, history: TelemetryHistory): Hud {
+  // ── Top overlay ──
+  const statusDot = el('span', { class: 'fab-dot', 'data-status': 'optimal', 'aria-hidden': 'true' });
+  const loupeButton = el(
+    'button',
+    { type: 'button', id: 'loupe-toggle', class: 'fab', 'aria-pressed': 'false', title: 'Loupe (L)' },
+    icon(ICONS.loupe, 'fab-icon'),
+    el('span', { class: 'fab-label' }, 'Loupe'),
+  );
+  loupeButton.addEventListener('click', () => callbacks.onToggleLoupe());
+  const drawerButton = el(
+    'button',
+    {
+      type: 'button',
+      id: 'drawer-toggle',
+      class: 'fab',
+      'aria-expanded': 'false',
+      'aria-controls': regions.drawer.id || 'drawer',
+      title: 'Telemetry (T)',
+    },
+    icon(ICONS.telemetry, 'fab-icon'),
+    el('span', { class: 'fab-label' }, 'Telemetry'),
+    statusDot,
+  );
+  drawerButton.addEventListener('click', () => callbacks.onToggleDrawer());
+  const announcer = el('p', { class: 'visually-hidden', 'aria-live': 'polite', id: 'announcer' });
+  regions.top.replaceChildren(
+    el('p', { class: 'brand-name' }, 'Latimer’s Jar'),
+    el('div', { class: 'overlay-actions' }, loupeButton, drawerButton),
+    announcer,
+  );
+
+  // ── Playback pill ──
+  const playIcon = el('span', { class: 'pill-play-icon' });
+  const playButton = el('button', { type: 'button', id: 'play-toggle', class: 'pill-play' }, playIcon);
+  playButton.addEventListener('click', () => callbacks.onTogglePlay());
   const clockIcon = el('span', { class: 'clock-icon' });
   const clockDay = el('span', { class: 'clock-day' });
   const clockTime = el('span', { class: 'clock-time' });
-  regions.top.replaceChildren(
-    el(
-      'div',
-      { class: 'brand' },
-      el('h1', { class: 'brand-name' }, 'Latimer’s Jar'),
-      el('p', { class: 'brand-sub' }, 'Sealed 2.0 L terrarium'),
-    ),
-    el('div', { class: 'clock', 'aria-label': 'Simulation clock' }, clockIcon, clockDay, clockTime),
+  const speedSelect = el(
+    'select',
+    { id: 'speed-select', class: 'pill-select', 'aria-label': 'Playback speed' },
+    ...SPEED_PRESETS.map((preset) => el('option', { value: preset.id, title: preset.description }, preset.label)),
   );
+  speedSelect.addEventListener('change', () => callbacks.onSpeedChange(speedSelect.value));
+  const openChip = el('span', { class: 'pill-chip', hidden: true, title: 'The cork is out: the jar trades air with the room' }, 'Open');
+  const pill = el(
+    'div',
+    { class: 'pill', role: 'group', 'aria-label': 'Playback' },
+    playButton,
+    el('span', { class: 'pill-clock', 'aria-label': 'Simulation clock' }, clockIcon, clockDay, clockTime),
+    speedSelect,
+    openChip,
+  );
+  regions.pill.replaceChildren(pill);
+  let playKey = '';
   let clockIconKey = '';
 
-  // Field log: health first, then the pools.
+  // ── Drawer ──
+  const closeButton = el(
+    'button',
+    { type: 'button', class: 'drawer-close', id: 'drawer-close', 'aria-label': 'Close telemetry' },
+    icon(ICONS.close, 'btn-icon'),
+  );
+  closeButton.addEventListener('click', () => callbacks.onToggleDrawer());
+
   const healthTitle = el('strong', { class: 'health-title' });
   const healthDetail = el('span', { class: 'health-detail' });
   const health = el(
@@ -321,87 +392,93 @@ export function createHud(regions: HudRegions, callbacks: HudCallbacks): Hud {
     el('span', { class: 'health-text' }, healthTitle, healthDetail),
   );
 
-  const co2 = readout('CO₂', 'ppm');
-  const o2 = readout('O₂', '%');
-  const rh = readout('Humidity', '% RH');
+  const trends = createTrendsPanel(history);
 
   const soilGauge = gauge('Soil water, 0–50 mm', [
     { at: WILTING_POINT_MM / SOIL_WATER_CAPACITY_MM, title: `Wilting point ${WILTING_POINT_MM} mm` },
   ]);
   const soil = readout('Soil water', 'mm', soilGauge.root);
-  const dewGauge = gauge(`Dew on glass, 0–${CONDENSATE_MAX_ML} mL`, [
-    { at: CONDENSATE_BEADING_ML / CONDENSATE_MAX_ML, title: `Drops start running at ${CONDENSATE_BEADING_ML} mL` },
-  ]);
-  const dew = readout('Dew on glass', 'mL', dewGauge.root);
-
   const moss = readout('Moss', 'g fresh');
   const detritus = readout('Detritus', 'g dry');
-
   const lightRow = readout('Light', 'µmol/m²/s');
   const air = readout('Air', '°C');
-  const placement = segmented(
-    'light',
-    'Placement',
-    LIGHT_OPTIONS,
-    (id) => callbacks.onLightChange(id as LightLevelName),
+  const placement = segmented('light', 'Placement', LIGHT_OPTIONS, (id) => callbacks.onLightChange(id as LightLevelName));
+
+  const sealSwitch = el(
+    'button',
+    { type: 'button', role: 'switch', id: 'seal-switch', class: 'switch', 'aria-checked': 'false' },
+    el('span', { class: 'switch-track', 'aria-hidden': 'true' }, el('span', { class: 'switch-thumb' })),
+    el('span', { class: 'switch-label' }, 'Unseal jar'),
   );
+  sealSwitch.addEventListener('click', () => callbacks.onToggleSeal());
+  const sealNote = el('p', { class: 'control-note' });
+  const stepButton = el(
+    'button',
+    { type: 'button', id: 'step-hour', class: 'btn', title: 'Advance one simulated hour (→)' },
+    icon(ICONS.step, 'btn-icon'),
+    el('span', { class: 'btn-label' }, '+1 h'),
+  );
+  stepButton.addEventListener('click', () => callbacks.onStepHour());
+  const resetButton = el(
+    'button',
+    { type: 'button', id: 'reset-jar', class: 'btn', title: 'Start again from a freshly sealed jar' },
+    icon(ICONS.reset, 'btn-icon'),
+    el('span', { class: 'btn-label' }, 'Reset jar'),
+  );
+  resetButton.addEventListener('click', () => callbacks.onReset());
+  const speedNote = el('p', { class: 'speed-note', hidden: true });
 
   const carbon = readout('Carbon', 'µmol');
   const water = readout('Water, all forms', 'g');
   water.root.title = 'Liquid, vapour, dew, moss tissue water and the hydrogen bound in biomass, as grams of H₂O';
   const gasSum = readout('CO₂ + O₂', 'µmol');
+  const exchange = el('p', { class: 'ledger-exchange', hidden: true });
   const ledgerNote = el(
     'p',
     { class: 'ledger-note' },
-    'Δ is the relative drift since the jar was sealed. Only light crosses the glass, so each total must stay fixed.',
+    'Δ is the relative imbalance since sealing, after subtracting anything that crossed an open neck. Each must stay at zero.',
   );
 
-  regions.log.replaceChildren(
-    health,
-    group('Atmosphere', 3, [co2.root, o2.root, rh.root]),
-    group('Water', 2, [soil.root, dew.root]),
-    group('Life', 2, [moss.root, detritus.root]),
-    group('Light', 2, [lightRow.root, air.root], placement.root),
-    group('Conserved totals', 3, [carbon.root, water.root, gasSum.root], ledgerNote),
+  regions.drawer.replaceChildren(
+    el(
+      'header',
+      { class: 'drawer-head' },
+      el('h2', { class: 'drawer-title', id: 'drawer-title' }, 'Telemetry'),
+      closeButton,
+    ),
+    el(
+      'div',
+      { class: 'drawer-body' },
+      health,
+      trends.root,
+      group('Pools', 3, [soil.root, moss.root, detritus.root]),
+      group('Light', 2, [lightRow.root, air.root], placement.root),
+      el(
+        'section',
+        { class: 'log-group controls' },
+        el('h2', { class: 'log-heading' }, 'Jar'),
+        sealSwitch,
+        sealNote,
+        el('div', { class: 'control-row' }, stepButton, resetButton),
+        speedNote,
+      ),
+      group('Conserved totals', 3, [carbon.root, water.root, gasSum.root], exchange, ledgerNote),
+    ),
   );
+  regions.drawer.setAttribute('aria-labelledby', 'drawer-title');
+  regions.drawer.setAttribute('role', 'dialog');
+  regions.drawer.inert = true;
+  regions.scrim.addEventListener('click', () => callbacks.onToggleDrawer());
 
-  // Dock: transport and speed.
-  const playIcon = el('span', { class: 'btn-icon' });
-  const playLabel = el('span', { class: 'btn-label' });
-  const playButton = el('button', { type: 'button', id: 'play-toggle', class: 'btn btn-primary' }, playIcon, playLabel);
-  playButton.addEventListener('click', () => callbacks.onTogglePlay());
-
-  const stepButton = el(
-    'button',
-    { type: 'button', id: 'step-hour', class: 'btn', title: 'Advance one simulated hour' },
-    icon(ICONS.step, 'btn-icon'),
-    el('span', { class: 'btn-label' }, '+1 h'),
-  );
-  stepButton.addEventListener('click', () => callbacks.onStepHour());
-
-  const resetButton = el(
-    'button',
-    { type: 'button', id: 'reset-jar', class: 'btn', 'aria-label': 'Reset the jar to its sealed state', title: 'Reset the jar' },
-    icon(ICONS.reset, 'btn-icon'),
-    el('span', { class: 'btn-label' }, 'Reset'),
-  );
-  resetButton.addEventListener('click', () => callbacks.onReset());
-
-  const speed = segmented('speed', 'Speed', SPEED_PRESETS, (id) => callbacks.onSpeedChange(id));
-  const speedNote = el('p', { class: 'speed-note', hidden: true });
-
-  regions.dock.replaceChildren(
-    el('div', { class: 'transport' }, resetButton, playButton, stepButton),
-    speed.root,
-    speedNote,
-  );
-  let playKey = '';
+  let drawerOpen = false;
 
   return {
+    trends,
+
     update(view) {
       const { state, env } = view;
 
-      // Clock.
+      // Clock & playback.
       const { day, time } = formatClock(state.simTimeMinutes);
       setText(clockDay, day);
       setText(clockTime, time);
@@ -412,6 +489,16 @@ export function createHud(regions: HudRegions, callbacks: HudCallbacks): Hud {
         clockIcon.replaceChildren(icon(ICONS[iconKey as keyof typeof ICONS]));
         setAttr(clockIcon, 'title', iconKey === 'lapse' ? 'Time-lapse' : iconKey === 'sun' ? 'Daytime' : 'Night');
       }
+      const nextPlayKey = view.playing ? 'pause' : 'play';
+      if (nextPlayKey !== playKey) {
+        playKey = nextPlayKey;
+        playIcon.replaceChildren(icon(view.playing ? ICONS.pause : ICONS.play));
+        setAttr(playButton, 'aria-label', view.playing ? 'Pause the simulation' : 'Run the simulation');
+        setAttr(playButton, 'title', view.playing ? 'Pause (Space)' : 'Play (Space)');
+      }
+      if (speedSelect.value !== view.speed.id) speedSelect.value = view.speed.id;
+      openChip.hidden = view.sealed;
+      if (statusDot.dataset.status !== state.healthStatus) statusDot.dataset.status = state.healthStatus;
 
       // Health.
       if (health.dataset.status !== state.healthStatus) health.dataset.status = state.healthStatus;
@@ -419,12 +506,7 @@ export function createHud(regions: HudRegions, callbacks: HudCallbacks): Hud {
       setText(healthTitle, copy.title);
       setText(healthDetail, copy.detail);
 
-      // Atmosphere.
-      co2.set(integer.format(state.co2Ppm), formatTrend(view.co2TrendPpmPerHour));
-      o2.set(formatFixed(state.o2Ppm / 1e4, 2));
-      rh.set(formatFixed(state.relativeHumidity, 1));
-
-      // Water.
+      // Pools.
       const soilNote =
         state.soilWaterMm < WILTING_POINT_MM
           ? 'below wilting point'
@@ -433,13 +515,6 @@ export function createHud(regions: HudRegions, callbacks: HudCallbacks): Hud {
             : '';
       soil.set(formatFixed(state.soilWaterMm, 1), soilNote);
       soilGauge.set(state.soilWaterMm / SOIL_WATER_CAPACITY_MM);
-      dew.set(
-        formatFixed(state.condensedWaterMl, 2),
-        state.condensedWaterMl > CONDENSATE_BEADING_ML ? 'drops running' : '',
-      );
-      dewGauge.set(state.condensedWaterMl / CONDENSATE_MAX_ML);
-
-      // Life.
       moss.set(formatFixed(state.mossBiomassGrams, 2));
       detritus.set(formatFixed(state.detritusGrams, 2));
 
@@ -448,31 +523,65 @@ export function createHud(regions: HudRegions, callbacks: HudCallbacks): Hud {
       air.set(formatFixed(env.airTempC, 1));
       placement.select(view.lightName);
 
-      // Conserved totals.
-      const waterGrams = ((view.ledger.hydrogenUmol / 2) * MOLAR_MASS_H2O) / 1e6;
-      carbon.set(integer.format(view.ledger.carbonUmol), `Δ ${formatDrift(view.drift.carbonUmol)}`);
-      water.set(formatFixed(waterGrams, 2), `Δ ${formatDrift(view.drift.hydrogenUmol)}`);
-      gasSum.set(integer.format(view.ledger.co2PlusO2Umol), `Δ ${formatDrift(view.drift.co2PlusO2Umol)}`);
-
-      // Transport.
-      const nextPlayKey = view.playing ? 'pause' : 'play';
-      if (nextPlayKey !== playKey) {
-        playKey = nextPlayKey;
-        playIcon.replaceChildren(icon(view.playing ? ICONS.pause : ICONS.play));
-        setText(playLabel, view.playing ? 'Pause' : 'Play');
-        setAttr(playButton, 'aria-label', view.playing ? 'Pause the simulation' : 'Run the simulation');
-      }
-      speed.select(view.speed.id);
+      // Jar.
+      setAttr(sealSwitch, 'aria-checked', view.sealed ? 'false' : 'true');
+      setText(
+        sealNote,
+        view.sealed
+          ? 'Sealed: only light crosses the glass.'
+          : 'Open: CO₂, O₂ and water vapour diffuse through the neck to and from 20 °C, 50 % RH room air.',
+      );
       const lagging = view.playing && view.achievedSpeedRatio < 0.9;
       speedNote.hidden = !lagging;
       if (lagging) {
         setText(speedNote, `This device is keeping up with ${Math.round(view.achievedSpeedRatio * 100)} % of that speed.`);
       }
+
+      // Conserved totals.
+      const waterGrams = ((view.ledger.hydrogenUmol / 2) * MOLAR_MASS_H2O) / 1e6;
+      carbon.set(integer.format(view.ledger.carbonUmol), `Δ ${formatDrift(view.drift.carbonUmol)}`);
+      water.set(formatFixed(waterGrams, 2), `Δ ${formatDrift(view.drift.hydrogenUmol)}`);
+      gasSum.set(integer.format(view.ledger.co2PlusO2Umol), `Δ ${formatDrift(view.drift.co2PlusO2Umol)}`);
+      const b = view.boundary;
+      const exchanged = b.ventCo2 !== 0 || b.ventO2 !== 0 || b.ventWater !== 0;
+      exchange.hidden = !exchanged;
+      if (exchanged) {
+        const signed = (v: number, digits: number): string => `${v > 0 ? '+' : v < 0 ? '−' : ''}${formatFixed(Math.abs(v), digits)}`;
+        setText(
+          exchange,
+          `Through the neck since sealing: CO₂ ${signed(b.ventCo2, 1)} µmol, O₂ ${signed(b.ventO2, 1)} µmol, water ${signed((b.ventWater * MOLAR_MASS_H2O) / 1e6, 2)} g.`,
+        );
+      }
     },
-    destroy() {
-      regions.top.replaceChildren();
-      regions.log.replaceChildren();
-      regions.dock.replaceChildren();
+
+    updateTrends(state, co2PpmPerHour) {
+      trends.update(state, drawerOpen, co2PpmPerHour);
+    },
+
+    setDrawerOpen(open) {
+      if (open === drawerOpen) return;
+      drawerOpen = open;
+      regions.app.classList.toggle('drawer-open', open);
+      regions.drawer.inert = !open;
+      setAttr(drawerButton, 'aria-expanded', String(open));
+      if (open) {
+        closeButton.focus({ preventScroll: true });
+      } else if (regions.drawer.contains(document.activeElement)) {
+        drawerButton.focus({ preventScroll: true });
+      }
+    },
+
+    setLoupeActive(active) {
+      setAttr(loupeButton, 'aria-pressed', String(active));
+      regions.app.classList.toggle('loupe-on', active);
+    },
+
+    announce(text) {
+      // Clear first so repeating the same message is still spoken.
+      announcer.textContent = '';
+      requestAnimationFrame(() => {
+        announcer.textContent = text;
+      });
     },
   };
 }

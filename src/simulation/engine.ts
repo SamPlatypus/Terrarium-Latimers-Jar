@@ -8,8 +8,8 @@
  *   liquid ..... soil water, dew on the glass
  *   organic .... living moss (with its tissue water), detritus
  *
- * Matter moves only through two kinds of transfer, each of which subtracts from
- * one pool exactly what it adds to another:
+ * While sealed, matter moves only through two kinds of transfer, each of which
+ * subtracts from one pool exactly what it adds to another:
  *
  *  1. Element-balanced reactions (photosynthesis, respiration, senescence,
  *     decomposition), integrated explicitly and passed through a
@@ -23,6 +23,11 @@
  * Carbon, hydrogen and oxygen atoms, CO₂ + O₂, and total mass are conserved to
  * floating-point precision; `massLedger()` exposes the totals so this can be
  * verified at any time (see tests/conservation.test.ts).
+ *
+ * Unsealed (`params.sealed === false`), CO₂, O₂ and water vapour also diffuse
+ * through the open neck to and from room air (Fick's first law). Every
+ * micromole that crosses is reported in StepFluxes (ventCo2, ventO2,
+ * ventWater), so the budget still closes exactly: see boundaryLedger().
  */
 import {
   AIR_GLASS_WEIGHT,
@@ -83,6 +88,10 @@ import {
   Q10_MOSS_RESPIRATION,
   Q10_PHOTOSYNTHESIS,
   REFERENCE_TEMPERATURE_C,
+  ROOM_AIR_CO2_PPM,
+  ROOM_AIR_O2_PPM,
+  ROOM_AIR_RELATIVE_HUMIDITY,
+  ROOM_AIR_TEMP_C,
   ROOM_MEAN_TEMP_C,
   ROOM_TEMP_AMPLITUDE_C,
   ROOM_TEMP_PEAK_PHASE,
@@ -99,6 +108,9 @@ import {
   UMOL_CH2O_PER_GRAM,
   UMOL_H2O_PER_ML,
   UMOL_H2O_PER_MM_SOIL_WATER,
+  VENT_RATE_CO2_PER_MIN,
+  VENT_RATE_H2O_PER_MIN,
+  VENT_RATE_O2_PER_MIN,
   WATERLOGGING_ONSET_MM,
   WATERLOGGING_SUPPRESSION,
   WILTING_POINT_MM,
@@ -132,13 +144,18 @@ export interface TerrariumState {
   healthStatus: HealthStatus;
 }
 
-/** External forcing. Light is the only thing that crosses the glass. */
+/** External forcing and boundary conditions. */
 export interface SimulationParams {
   /** Multiplier on the daylight curve: 0 = dark closet, 1 = bright indirect window light. */
   readonly lightLevel: number;
+  /**
+   * Whether the cork is in (default). Sealed, only light crosses the glass;
+   * unsealed, CO₂, O₂ and water vapour diffuse to and from the room.
+   */
+  readonly sealed?: boolean;
 }
 
-export const DEFAULT_PARAMS: SimulationParams = Object.freeze({ lightLevel: LIGHT_LEVELS.window });
+export const DEFAULT_PARAMS: SimulationParams = Object.freeze({ lightLevel: LIGHT_LEVELS.window, sealed: true });
 
 // ─── Pools & stoichiometry ───────────────────────────────────────────────────
 
@@ -518,15 +535,23 @@ export function massLedger(state: TerrariumState): MassLedger {
 
 export type LedgerDrift = { readonly [K in keyof MassLedger]: number };
 
-/** Relative change of every conserved total between two ledgers. */
-export function ledgerDrift(reference: MassLedger, current: MassLedger): LedgerDrift {
-  const rel = (a: number, b: number): number => (a === 0 ? Math.abs(b) : (b - a) / Math.abs(a));
+/**
+ * Relative imbalance of every conserved total between two ledgers. Pass the
+ * matter that crossed the boundary in between (see boundaryLedger) to check an
+ * unsealed jar: then current − reference − boundary must still be zero.
+ */
+export function ledgerDrift(reference: MassLedger, current: MassLedger, boundary?: MassLedger): LedgerDrift {
+  const rel = (key: keyof MassLedger): number => {
+    const a = reference[key];
+    const b = current[key] - (boundary ? boundary[key] : 0);
+    return a === 0 ? Math.abs(b) : (b - a) / Math.abs(a);
+  };
   return {
-    carbonUmol: rel(reference.carbonUmol, current.carbonUmol),
-    hydrogenUmol: rel(reference.hydrogenUmol, current.hydrogenUmol),
-    oxygenUmol: rel(reference.oxygenUmol, current.oxygenUmol),
-    co2PlusO2Umol: rel(reference.co2PlusO2Umol, current.co2PlusO2Umol),
-    reactiveMassMg: rel(reference.reactiveMassMg, current.reactiveMassMg),
+    carbonUmol: rel('carbonUmol'),
+    hydrogenUmol: rel('hydrogenUmol'),
+    oxygenUmol: rel('oxygenUmol'),
+    co2PlusO2Umol: rel('co2PlusO2Umol'),
+    reactiveMassMg: rel('reactiveMassMg'),
   };
 }
 
@@ -550,6 +575,12 @@ export interface StepFluxes {
   condensation: number;
   /** H₂O draining from the glass back into the soil. */
   runoff: number;
+  /** CO₂ entering from the room through the open neck (negative: vented). Zero while sealed. */
+  ventCo2: number;
+  /** O₂ entering from the room through the open neck. */
+  ventO2: number;
+  /** Water vapour entering from the room (negative: lost to the room). */
+  ventWater: number;
   /** Simulated minutes these totals cover. */
   minutes: number;
 }
@@ -564,7 +595,30 @@ export function zeroFluxes(): StepFluxes {
     evaporation: 0,
     condensation: 0,
     runoff: 0,
+    ventCo2: 0,
+    ventO2: 0,
+    ventWater: 0,
     minutes: 0,
+  };
+}
+
+/** Add one set of integrated fluxes into another (e.g. to total a run). */
+export function accumulateFluxes(into: StepFluxes, from: StepFluxes): StepFluxes {
+  for (const key of Object.keys(into) as Array<keyof StepFluxes>) into[key] += from[key];
+  return into;
+}
+
+/**
+ * What crossed the jar's boundary, as a change in each conserved total. While
+ * sealed this is zero; unsealed, the ledger must move by exactly this much.
+ */
+export function boundaryLedger(f: StepFluxes): MassLedger {
+  return {
+    carbonUmol: f.ventCo2,
+    hydrogenUmol: 2 * f.ventWater,
+    oxygenUmol: 2 * f.ventCo2 + 2 * f.ventO2 + f.ventWater,
+    co2PlusO2Umol: f.ventCo2 + f.ventO2,
+    reactiveMassMg: (f.ventCo2 * MOLAR_MASS_CO2 + f.ventO2 * MOLAR_MASS_O2 + f.ventWater * MOLAR_MASS_H2O) / 1000,
   };
 }
 
@@ -677,11 +731,15 @@ const CONDENSATE_BEADING_UMOL = CONDENSATE_BEADING_ML * UMOL_H2O_PER_ML;
  * level; a surface that would give up more water than it holds is clamped to
  * what it has (an empty dew film simply stops evaporating).
  */
+/** Vapour the headspace would hold if it were filled with room air (µmol). */
+const ROOM_VAPOR_UMOL = (ROOM_AIR_RELATIVE_HUMIDITY / 100) * saturationVaporUmol(ROOM_AIR_TEMP_C);
+
 function exchangeVapor(
   inv: Inventory,
   glassTempC: number,
   substrateTempC: number,
   dt: number,
+  sealed: boolean,
   fluxes: StepFluxes,
 ): void {
   const soilMm = inv.soilWater / UMOL_H2O_PER_MM_SOIL_WATER;
@@ -689,20 +747,25 @@ function exchangeVapor(
   const glassTarget = saturationVaporUmol(glassTempC);
   const kSurface = SURFACE_VAPOR_EXCHANGE_PER_MIN * dt;
   const kGlass = GLASS_VAPOR_EXCHANGE_PER_MIN * dt;
+  // Unsealed, the room is a third, inexhaustible reservoir pulling on the air.
+  const kRoom = sealed ? 0 : VENT_RATE_H2O_PER_MIN * dt;
 
   let surfaceCapped = false;
   let glassCapped = false;
   let fromSurface = 0;
   let fromGlass = 0;
+  let fromRoom = 0;
   // Active-set solve: at most one clamp per surface, so ≤ 3 passes.
   for (let pass = 0; pass < 3; pass++) {
     const vapor =
       (inv.vapor +
         (surfaceCapped ? inv.soilWater : kSurface * surfaceTarget) +
-        (glassCapped ? inv.condensate : kGlass * glassTarget)) /
-      (1 + (surfaceCapped ? 0 : kSurface) + (glassCapped ? 0 : kGlass));
+        (glassCapped ? inv.condensate : kGlass * glassTarget) +
+        kRoom * ROOM_VAPOR_UMOL) /
+      (1 + (surfaceCapped ? 0 : kSurface) + (glassCapped ? 0 : kGlass) + kRoom);
     fromSurface = surfaceCapped ? inv.soilWater : kSurface * (surfaceTarget - vapor);
     fromGlass = glassCapped ? inv.condensate : kGlass * (glassTarget - vapor);
+    fromRoom = kRoom * (ROOM_VAPOR_UMOL - vapor);
     if (!surfaceCapped && fromSurface > inv.soilWater) {
       surfaceCapped = true;
     } else if (!glassCapped && fromGlass > inv.condensate) {
@@ -716,10 +779,32 @@ function exchangeVapor(
   inv.vapor += fromSurface;
   inv.condensate -= fromGlass;
   inv.vapor += fromGlass;
+  inv.vapor += fromRoom;
   // Only reachable in a bone-dry jar, where rounding can leave −1e-13 µmol.
   if (inv.vapor < 0) inv.vapor = 0;
   fluxes.evaporation += fromSurface;
   fluxes.condensation -= fromGlass;
+  fluxes.ventWater += fromRoom;
+}
+
+const ROOM_CO2_UMOL = ppmToUmol(ROOM_AIR_CO2_PPM);
+const ROOM_O2_UMOL = ppmToUmol(ROOM_AIR_O2_PPM);
+const VENT_CO2_FRACTION_PER_STEP = -Math.expm1(-VENT_RATE_CO2_PER_MIN * SIM_DT_MINUTES);
+const VENT_O2_FRACTION_PER_STEP = -Math.expm1(-VENT_RATE_O2_PER_MIN * SIM_DT_MINUTES);
+
+/**
+ * CO₂ and O₂ diffusing through the open neck. Each relaxes exponentially
+ * towards room air, integrated exactly over the step, so it cannot overshoot.
+ */
+function ventGases(inv: Inventory, dt: number, fluxes: StepFluxes): void {
+  const co2Fraction = dt === SIM_DT_MINUTES ? VENT_CO2_FRACTION_PER_STEP : -Math.expm1(-VENT_RATE_CO2_PER_MIN * dt);
+  const o2Fraction = dt === SIM_DT_MINUTES ? VENT_O2_FRACTION_PER_STEP : -Math.expm1(-VENT_RATE_O2_PER_MIN * dt);
+  const dCo2 = (ROOM_CO2_UMOL - inv.co2) * co2Fraction;
+  const dO2 = (ROOM_O2_UMOL - inv.o2) * o2Fraction;
+  inv.co2 += dCo2;
+  inv.o2 += dO2;
+  fluxes.ventCo2 += dCo2;
+  fluxes.ventO2 += dO2;
 }
 
 /**
@@ -766,7 +851,7 @@ function drainCondensate(inv: Inventory, dt: number, fluxes: StepFluxes): void {
 // ─── Integration ─────────────────────────────────────────────────────────────
 
 /** Advance the working state from w.t to tEnd (≤ MAX_STEP_MINUTES later). */
-function integrate(w: Working, tEnd: number, lightLevel: number, fluxes: StepFluxes): void {
+function integrate(w: Working, tEnd: number, lightLevel: number, sealed: boolean, fluxes: StepFluxes): void {
   const dt = tEnd - w.t;
   const { inv } = w;
 
@@ -783,16 +868,19 @@ function integrate(w: Working, tEnd: number, lightLevel: number, fluxes: StepFlu
   fluxes.decomposition += extents[3]!;
   fluxes.faunaRespiration += extents[4]!;
 
-  // 2. Water — implicit, against end-of-step temperatures.
+  // 2. Open neck — gases diffuse to and from the room.
+  if (!sealed) ventGases(inv, dt, fluxes);
+
+  // 3. Water — implicit, against end-of-step temperatures.
   const phaseEnd = phaseOf(tEnd);
   const glassTempC = glassTemperatureC(phaseEnd);
   const substrateTempC = substrateTemperatureC(phaseEnd);
-  exchangeVapor(inv, glassTempC, substrateTempC, dt, fluxes);
+  exchangeVapor(inv, glassTempC, substrateTempC, dt, sealed, fluxes);
   settleSupersaturation(inv, glassTempC, substrateTempC, fluxes);
   drainCondensate(inv, dt, fluxes);
   fluxes.minutes += dt;
 
-  // 3. Clock and fauna diagnostics.
+  // 4. Clock and fauna diagnostics.
   w.t = tEnd;
   w.health = nextHealthStatus(w.health, umolToPpm(inv.o2));
 }
@@ -818,6 +906,10 @@ export function stepDetailed(
   if (!Number.isFinite(params.lightLevel) || params.lightLevel < 0) {
     throw new RangeError(`lightLevel must be a finite, non-negative number (got ${params.lightLevel})`);
   }
+  if (params.sealed !== undefined && typeof params.sealed !== 'boolean') {
+    throw new RangeError(`sealed must be a boolean when given (got ${String(params.sealed)})`);
+  }
+  const sealed = params.sealed ?? true;
 
   if (dtMinutes === 0) return { state: { ...state }, fluxes: zeroFluxes() };
 
@@ -833,7 +925,7 @@ export function stepDetailed(
   const substeps = Math.max(1, Math.ceil(dtMinutes / MAX_STEP_MINUTES - 1e-9));
   const h = dtMinutes / substeps;
   for (let i = 1; i <= substeps; i++) {
-    integrate(w, i === substeps ? t0 + dtMinutes : t0 + i * h, params.lightLevel, fluxes);
+    integrate(w, i === substeps ? t0 + dtMinutes : t0 + i * h, params.lightLevel, sealed, fluxes);
   }
   return { state: fromWorking(w), fluxes };
 }

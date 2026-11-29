@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { formatClock, formatDrift, formatFixed, formatTrend, healthCopy } from '../src/components/hud';
-import { computeJarLayout, lensFor } from '../src/render/jarCanvas';
+import { closeBadge, computeJarLayout, loupeGeometry } from '../src/render/jarCanvas';
 import { JAR_INNER_DIAMETER_CM, JAR_INNER_HEIGHT_CM, SUBSTRATE_DEPTH_CM } from '../src/simulation/constants';
 import { createInitialState } from '../src/simulation/engine';
 
@@ -36,22 +36,45 @@ describe('jar layout', () => {
     expect(computeJarLayout(1040, 900).labels).toBe(true);
   });
 
-  it('places the loupe in the headspace on a narrow stage and beside the jar on a wide one', () => {
-    const narrow = computeJarLayout(175, 640);
-    const inside = lensFor(narrow, 1)!;
-    expect(inside.cx - inside.r).toBeGreaterThanOrEqual(narrow.innerLeft - narrow.wall);
-    expect(inside.cx + inside.r).toBeLessThanOrEqual(narrow.innerRight + narrow.wall);
-    expect(inside.cy + inside.r).toBeLessThan(narrow.surfaceY);
-    expect(inside.cy - inside.r).toBeGreaterThan(narrow.innerTop);
-
-    const wide = computeJarLayout(1040, 900);
-    const beside = lensFor(wide, 1)!;
-    expect(beside.cx + beside.r).toBeLessThan(wide.innerLeft - wide.wall);
-    expect(beside.cx - beside.r).toBeGreaterThanOrEqual(0);
-    for (const lens of [inside, beside]) {
-      expect(lens.zoom).toBeGreaterThanOrEqual(2);
-      expect(lens.zoom).toBeLessThanOrEqual(4.5);
+  it('keeps the jar clear of the floating controls', () => {
+    const insets = { top: 64, right: 0, bottom: 78, left: 0 };
+    for (const [width, height] of [
+      [390, 844],
+      [320, 640],
+      [1440, 900],
+    ] as const) {
+      const L = computeJarLayout(width, height, insets);
+      expect(L.corkTop - 1.5 * L.scale).toBeGreaterThanOrEqual(insets.top);
+      expect(L.shelfY).toBeLessThanOrEqual(height - insets.bottom);
+      expect(L.innerRight - L.innerLeft).toBeGreaterThan(width * 0.25 > 120 ? 120 : 60);
     }
+  });
+
+  it('floats the loupe above the point it inspects, inside the screen', () => {
+    const L = computeJarLayout(390, 844, { top: 64, right: 0, bottom: 78, left: 0 });
+    const focus = { fx: L.centerX, fy: L.surfaceY - 10 };
+    const lens = loupeGeometry(L, focus);
+    expect(lens.cy).toBeLessThan(focus.fy - lens.r); // the finger never covers the view
+    expect(lens.cx - lens.r).toBeGreaterThanOrEqual(0);
+    expect(lens.cx + lens.r).toBeLessThanOrEqual(L.width);
+    expect(lens.zoom).toBeGreaterThanOrEqual(2);
+    expect(lens.zoom).toBeLessThanOrEqual(4.5);
+    expect(lens.fx).toBe(focus.fx);
+  });
+
+  it('drops the loupe below its point near the top, clear of the floating controls', () => {
+    const L = computeJarLayout(390, 844, { top: 64, right: 0, bottom: 78, left: 0 });
+    const lens = loupeGeometry(L, { fx: 20, fy: 90 });
+    expect(lens.cy).toBeGreaterThan(90);
+    expect(lens.cy - lens.r).toBeGreaterThanOrEqual(8);
+    expect(lens.cx - lens.r).toBeGreaterThanOrEqual(8);
+  });
+
+  it('puts the close badge on the rim with a finger-sized target', () => {
+    const lens = loupeGeometry(computeJarLayout(1440, 900), { fx: 700, fy: 600 });
+    const badge = closeBadge(lens);
+    expect(Math.hypot(badge.x - lens.cx, badge.y - lens.cy)).toBeCloseTo(lens.r, 9);
+    expect(badge.hit * 2).toBeGreaterThanOrEqual(44);
   });
 });
 
@@ -82,7 +105,7 @@ describe('HUD formatting', () => {
   it('names the fauna in every health status', () => {
     for (const o2Ppm of [209_500, 100_000, 10_000]) {
       const copy = healthCopy(createInitialState({ o2Ppm }));
-      expect(copy.detail).toContain('2 isopods');
+      expect(copy.detail).toContain('2 pill bugs');
       expect(copy.detail).toContain('30 springtails');
     }
     expect(healthCopy(createInitialState({ o2Ppm: 10_000 })).title).toBe('Lethal anoxia');
