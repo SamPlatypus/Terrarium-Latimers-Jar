@@ -1,0 +1,87 @@
+import { expect } from 'vitest';
+import {
+  airTemperatureC,
+  classifyHealth,
+  createInitialState,
+  saturationVaporUmol,
+  type HealthStatus,
+  type TerrariumState,
+} from '../src/simulation/engine';
+
+/** Deterministic PRNG (mulberry32) so property-style tests are reproducible. */
+export function seededRandom(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Conserved totals re-derived from the public state with literal physical
+ * constants — deliberately independent of the engine's own conversion tables.
+ */
+export interface IndependentTotals {
+  carbonUmol: number;
+  hydrogenUmol: number;
+  oxygenUmol: number;
+  co2PlusO2Ppm: number;
+  massMg: number;
+}
+
+export function independentTotals(s: TerrariumState): IndependentTotals {
+  const umolPerPpm = 62_400 / 1e6; // N_total = 62 400 µmol
+  const mlPerMm = (Math.PI * 4.75 ** 2) / 10; // 9.5 cm bore
+  const waterUmolPerMl = (0.9982 / 18.015) * 1e6;
+
+  const co2 = s.co2Ppm * umolPerPpm;
+  const o2 = s.o2Ppm * umolPerPpm;
+  const vapor = (s.relativeHumidity / 100) * saturationVaporUmol(airTemperatureC(s.dayNightPhase));
+  const soil = s.soilWaterMm * mlPerMm * waterUmolPerMl;
+  const dew = s.condensedWaterMl * waterUmolPerMl;
+  const mossDryUmol = ((s.mossBiomassGrams * 0.2) / 30.026) * 1e6; // CH₂O in 20 % dry matter
+  const mossTissueWaterUmol = ((s.mossBiomassGrams * 0.8) / 18.015) * 1e6; // the other 80 %
+  const detritusUmol = (s.detritusGrams / 30.026) * 1e6;
+
+  const water = vapor + soil + dew + mossTissueWaterUmol;
+  const organic = mossDryUmol + detritusUmol;
+  return {
+    carbonUmol: co2 + organic,
+    hydrogenUmol: 2 * water + 2 * organic,
+    oxygenUmol: 2 * co2 + 2 * o2 + water + organic,
+    co2PlusO2Ppm: s.co2Ppm + s.o2Ppm,
+    massMg: (co2 * 44.009 + o2 * 31.998 + water * 18.015 + organic * 30.026) / 1000,
+  };
+}
+
+/** Assert every conserved total matches to a relative tolerance (absolute near zero). */
+export function expectConserved(before: IndependentTotals, after: IndependentTotals, relTol: number): void {
+  for (const key of Object.keys(before) as Array<keyof IndependentTotals>) {
+    const a = before[key];
+    const b = after[key];
+    const scale = Math.max(Math.abs(a), 1);
+    expect(Math.abs(b - a) / scale, `${key}: ${a} → ${b}`).toBeLessThanOrEqual(relTol);
+  }
+}
+
+/** A random but valid terrarium, spanning far beyond the baseline. */
+export function randomState(rand: () => number): TerrariumState {
+  const o2Ppm = rand() * 250_000;
+  const health: HealthStatus = classifyHealth(o2Ppm);
+  return createInitialState({
+    simTimeMinutes: Math.floor(rand() * 10 * 1440),
+    co2Ppm: rand() < 0.1 ? 0 : rand() * 60_000,
+    o2Ppm,
+    soilWaterMm: rand() < 0.1 ? 0 : rand() * 50,
+    relativeHumidity: rand() * 100,
+    condensedWaterMl: rand() * 1.2,
+    mossBiomassGrams: rand() < 0.1 ? 0 : rand() * 10,
+    detritusGrams: rand() < 0.1 ? 0 : rand() * 5,
+    isopodCount: Math.floor(rand() * 6),
+    springtailCount: Math.floor(rand() * 100),
+    healthStatus: health,
+  });
+}

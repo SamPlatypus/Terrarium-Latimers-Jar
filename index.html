@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Latimer’s Jar</title>
+    <meta name="description" content="A sealed-terrarium micro-ecosystem simulator with a mass-conserving engine. Runs fully offline." />
+    <meta name="theme-color" content="#f5f8f5" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#121b17" media="(prefers-color-scheme: dark)" />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="./icon-180.png" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar" id="hud-top"></header>
+      <main class="stage" id="stage">
+        <canvas id="jar" role="img" aria-label="Cutaway of the sealed terrarium jar"></canvas>
+      </main>
+      <section class="log" id="hud-log" aria-label="Terrarium readouts"></section>
+      <footer class="dock" id="hud-dock" aria-label="Playback controls"></footer>
+    </div>
+    <noscript><p class="noscript">Latimer’s Jar needs JavaScript to run the simulation.</p></noscript>
+  </body>
+</html>
