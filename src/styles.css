@@ -11,6 +11,7 @@
   --accent: #23695c; /* verdigris, the patina on old terrarium brass */
   --accent-ink: #f4fbf8;
   --water: #2c6b93;
+  --water-soft: #d5e7f3;
   --series: #257de0; /* sparkline data hue, validated against --panel */
   --ok: #2d7a39;
   --ok-soft: #d9ecdb;
@@ -56,6 +57,7 @@
     --accent: #5fb4a1;
     --accent-ink: #06201a;
     --water: #72b1da;
+    --water-soft: #14293a;
     --series: #338ced;
     --ok: #7cc98a;
     --ok-soft: #16301f;
@@ -85,6 +87,7 @@
   --accent: #5fb4a1;
   --accent-ink: #06201a;
   --water: #72b1da;
+  --water-soft: #14293a;
   --series: #338ced;
   --ok: #7cc98a;
   --ok-soft: #16301f;
@@ -375,7 +378,8 @@ p {
   cursor: pointer;
 }
 
-.pill-chip {
+.pill-chip,
+.pill-flag {
   padding: 5px 10px;
   margin-right: 4px;
   border-radius: 999px;
@@ -383,6 +387,14 @@ p {
   color: var(--ink);
   font: 600 var(--text-xs) / 1.2 var(--font-ui);
   white-space: nowrap;
+}
+
+.pill-flag {
+  background: var(--water-soft);
+}
+
+.pill-chip + .pill-flag:not([hidden]) {
+  margin-left: -2px;
 }
 
 @media (max-width: 560px) {
@@ -953,6 +965,15 @@ p {
 
 .btn:hover {
   background: var(--panel-sunk);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn:disabled:hover {
+  background: var(--panel);
 }
 
 .btn-icon {

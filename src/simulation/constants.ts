@@ -7,7 +7,8 @@
  *
  * Unit conventions used throughout the engine:
  *   time ........ simulated minutes
- *   gases ....... µmol in the 1.5 L headspace (ppm on a fixed 62 400 µmol basis)
+ *   gases ....... µmol in the headspace (ppm on a 62 400 µmol basis for the full 1.5 L,
+ *                 scaled down while standing water takes up part of it)
  *   water ....... µmol H₂O internally; mm (soil), mL (dew) and % RH at the edges
  *   biomass ..... µmol CH₂O (carbohydrate equivalents) internally; grams at the edges
  *   temperature . °C
@@ -91,6 +92,10 @@ export const IDEAL_GAS_TOTAL_UMOL =
     (GAS_CONSTANT_J_PER_MOL_K * (REFERENCE_TEMPERATURE_C + ZERO_CELSIUS_K))) *
   1e6;
 
+/** The full headspace in millilitres. Standing water takes room from it; the air keeps 41.6 µmol per mL. */
+export const HEADSPACE_ML = HEADSPACE_VOLUME_L * 1000;
+export const AIR_UMOL_PER_ML = TOTAL_GAS_UMOL / HEADSPACE_ML;
+
 export const ppmToUmol = (ppm: number): number => ppm * UMOL_PER_PPM;
 export const umolToPpm = (umol: number): number => umol / UMOL_PER_PPM;
 
@@ -114,6 +119,51 @@ export const CONDENSATE_BEADING_ML = 0.5;
 export const CONDENSATE_RUNOFF_TIME_MIN = 45;
 export const BASELINE_CONDENSATE_ML = 0.3;
 export const BASELINE_RELATIVE_HUMIDITY = 97;
+
+// ─── Hydrology: capillary water, the water table and flooding ───────────────
+
+/**
+ * Every stratum shares the substrate's ≈ 71 % porosity, so its pores hold
+ * exactly the 50 mm saturation capacity: 354 mL of the 500 mL stack.
+ */
+export const SUBSTRATE_POROSITY = (SOIL_WATER_CAPACITY_MM * ML_PER_MM_SOIL_WATER) / SUBSTRATE_VOLUME_ML; // ≈ 0.709
+
+/**
+ * Field capacity: the water the whole stack holds against gravity (mm). Pour
+ * in more and the surplus drains to the bottom, where it stands as a water
+ * table that rises through the clay balls, the charcoal and the soil.
+ */
+export const FIELD_CAPACITY_MM = 25;
+
+const DRAINAGE_FIELD_CAPACITY = 0.08;
+const CHARCOAL_FIELD_CAPACITY = 0.25;
+/**
+ * Field capacity of each stratum as a volumetric fraction. Coarse clay balls
+ * drain almost dry and charcoal keeps a little; the coir/peat soil holds the
+ * rest of the 25 mm (≈ 52 % by volume, 74 % of its pore space).
+ */
+export const STRATA_FIELD_CAPACITY = Object.freeze({
+  drainage: DRAINAGE_FIELD_CAPACITY,
+  mesh: 0,
+  charcoal: CHARCOAL_FIELD_CAPACITY,
+  soil:
+    (FIELD_CAPACITY_MM / 10 - DRAINAGE_FIELD_CAPACITY * STRATA_CM.drainage - CHARCOAL_FIELD_CAPACITY * STRATA_CM.charcoal) /
+    STRATA_CM.soil,
+});
+
+/** Soil microbes begin to suffocate once this share of the soil's pores is water-filled; at 1 the soil is anoxic. */
+export const SOIL_ANOXIA_ONSET_SATURATION = 0.8;
+/** Half of decomposer activity is in the soil; the rest is in the leaf litter lying on it. */
+export const SOIL_DECOMPOSER_SHARE = 0.5;
+/** O₂ diffuses ~10 000× slower through water (2 × 10⁻⁵ cm² s⁻¹) than through air. */
+export const DIFFUSIVITY_O2_IN_WATER_M2_S = 2.0e-9;
+/** Under water, moss trades CO₂ and O₂ only through that slow diffusion: 85 % less exchange. */
+export const SUBMERGED_GAS_EXCHANGE_REDUCTION = 0.85;
+
+/** One pour or syphon from the drawer moves this much water (mL). */
+export const POUR_INCREMENT_ML = 50;
+/** Pouring stops once water stands this deep over the soil (mm); the jar keeps 72 % of its air. */
+export const MAX_STANDING_WATER_MM = 60;
 
 // ─── Humidity & vapour exchange ──────────────────────────────────────────────
 
@@ -206,13 +256,10 @@ export const BASELINE_DETRITUS_G = 1.0;
 export const DECOMPOSITION_RATE_PER_DAY = 0.0012825;
 /** Microbial activity ramps up from this soil water… */
 export const DECOMPOSITION_DRY_LIMIT_MM = 2;
-/** …is unrestricted above this… */
+/** …is unrestricted above this, and chokes off as the pores flood (SOIL_ANOXIA_ONSET_SATURATION). */
 export const DECOMPOSITION_MOIST_OPTIMUM_MM = 14;
-/** …and is suppressed by anaerobic microsites as the pores flood. */
-export const WATERLOGGING_ONSET_MM = 42;
-export const WATERLOGGING_SUPPRESSION = 0.7;
 
-// ─── Fauna (fixed populations in Phase 1) ────────────────────────────────────
+// ─── Fauna (2 isopods and 30 springtails; isopods can drown in a flood) ──────
 
 export const BASELINE_ISOPOD_COUNT = 2;
 export const BASELINE_SPRINGTAIL_COUNT = 30;
@@ -273,10 +320,12 @@ export const DIFFUSIVITY_H2O_M2_S = 2.5e-5;
  * F = D·A·(c_room − c_jar)/L. Dividing by the headspace volume gives each gas a
  * relaxation rate D·A/(L·V). Returned per minute.
  */
-export function ventRatePerMinute(diffusivityM2PerS: number): number {
+export function ventRatePerMinute(diffusivityM2PerS: number, headspaceMl: number = HEADSPACE_ML): number {
   const areaM2 = NECK_APERTURE_AREA_CM2 / 1e4;
-  const lengthM = VENT_PATH_LENGTH_CM / 100;
-  return ((diffusivityM2PerS * areaM2) / (lengthM * HEADSPACE_VOLUME_M3)) * MINUTES_PER_HOUR;
+  // Standing water shortens the air column (and so the path) and shrinks the volume.
+  const pathCm = headspaceMl === HEADSPACE_ML ? VENT_PATH_LENGTH_CM : headspaceMl / SUBSTRATE_AREA_CM2 + NECK_LENGTH_CM;
+  const volumeM3 = headspaceMl === HEADSPACE_ML ? HEADSPACE_VOLUME_M3 : headspaceMl / 1e6;
+  return ((diffusivityM2PerS * areaM2) / ((pathCm / 100) * volumeM3)) * MINUTES_PER_HOUR;
 }
 
 export const VENT_RATE_CO2_PER_MIN = ventRatePerMinute(DIFFUSIVITY_CO2_M2_S); // τ ≈ 49 min

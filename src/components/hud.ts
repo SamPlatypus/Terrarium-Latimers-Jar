@@ -4,20 +4,26 @@
  * Plain-DOM components composed into four regions over the full-screen jar:
  *  - the top overlay: the name, the Loupe toggle and the Telemetry toggle;
  *  - the playback pill: play/pause, the clock and the speed;
- *  - the drawer: health, trend sparklines, pools, light, jar controls
- *    (unseal, step, reset) and the conservation ledger;
+ *  - the drawer: health, trend sparklines, pools, water (pour, syphon and
+ *    the water table), light, jar controls (unseal, step, reset) and the
+ *    conservation ledger;
  *  - a scrim that closes the drawer when tapped.
  * The HUD owns no simulation state: it renders a view model and reports intent.
  */
 import {
+  FIELD_CAPACITY_MM,
   HYPOXIC_TORPOR_ENTER_O2_PPM,
   LETHAL_ANOXIA_ENTER_O2_PPM,
   LIGHT_LEVELS,
+  MAX_STANDING_WATER_MM,
   MOLAR_MASS_H2O,
+  POUR_INCREMENT_ML,
+  SOIL_ANOXIA_ONSET_SATURATION,
   SOIL_WATER_CAPACITY_MM,
   WILTING_POINT_MM,
   type LightLevelName,
 } from '../simulation/constants';
+import { hydrologyOf, type Hydrology } from '../simulation/habitat';
 import {
   clockOf,
   type Environment,
@@ -48,6 +54,16 @@ export interface HudView {
   readonly achievedSpeedRatio: number;
   readonly lightName: LightLevelName;
   readonly sealed: boolean;
+  /** Pill bugs that have drowned. */
+  readonly drowned: number;
+  /** Water poured in and syphoned out since the jar was reset (mL). */
+  readonly pouredMl: number;
+  readonly syphonedMl: number;
+  /** Whether another pour fits, and whether there is free water to syphon. */
+  readonly canPour: boolean;
+  readonly canSyphon: boolean;
+  /** Top of the tallest moss cushion (cm), to say when the carpet is under water. */
+  readonly canopyTopCm: number;
 }
 
 export interface HudCallbacks {
@@ -57,6 +73,8 @@ export interface HudCallbacks {
   onReset(): void;
   onLightChange(light: LightLevelName): void;
   onToggleSeal(): void;
+  onPour(): void;
+  onSyphon(): void;
   onToggleDrawer(): void;
   onToggleLoupe(): void;
 }
@@ -118,6 +136,9 @@ const ICONS = {
   telemetry:
     '<path d="M3 17.5l5-6.5 4 3.2 5-7.2 4 4.5" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>',
   close: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>',
+  pour: '<path d="M12 3c-2.9 3.7-6.2 7.6-6.2 10.9a6.2 6.2 0 0 0 12.4 0C18.2 10.6 14.9 6.7 12 3z"/>',
+  syphon:
+    '<path d="M6.5 21V9.5a4.5 4.5 0 0 1 9 0V14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/><path d="M12.2 13.2l3.3 3.8 3.3-3.8" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>',
   lapse:
     '<path d="M6 3h12v2.2c0 2.7-1.9 4.6-4.2 6.8 2.3 2.2 4.2 4.1 4.2 6.8V21H6v-2.2c0-2.7 1.9-4.6 4.2-6.8C7.9 9.8 6 7.9 6 5.2z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M9 19.2h6c-.3-1.2-1.4-2.3-3-3.7-1.6 1.4-2.7 2.5-3 3.7z"/>',
 };
@@ -177,22 +198,61 @@ export function formatTrend(ppmPerHour: number | null): string {
   return `${arrow} ${integer.format(Math.abs(ppmPerHour))} ppm/h`;
 }
 
-export function healthCopy(state: TerrariumState): { title: string; detail: string } {
-  const fauna = `${state.isopodCount} pill bugs and ${state.springtailCount} springtails`;
+/** "2 pill bugs", "1 pill bug". */
+function count(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+export function healthCopy(state: TerrariumState, drowned = 0): { title: string; detail: string } {
+  const living = [
+    state.isopodCount > 0 ? count(state.isopodCount, 'pill bug', 'pill bugs') : '',
+    state.springtailCount > 0 ? count(state.springtailCount, 'springtail', 'springtails') : '',
+  ].filter(Boolean);
+  const fauna = living.length > 0 ? living.join(' and ') : 'No animals';
+  const lost = drowned > 0 ? ` ${drowned === 1 ? 'A pill bug has' : `${drowned} pill bugs have`} drowned.` : '';
   const status: HealthStatus = state.healthStatus;
   switch (status) {
     case 'optimal':
-      return { title: 'Optimal', detail: `${fauna} active` };
+      return { title: 'Optimal', detail: `${fauna} active.${lost}` };
     case 'hypoxic_torpor':
       return {
         title: 'Hypoxic torpor',
-        detail: `O₂ below ${HYPOXIC_TORPOR_ENTER_O2_PPM / 1e4} %. ${fauna} curled up at ~30 % metabolism.`,
+        detail: `O₂ below ${HYPOXIC_TORPOR_ENTER_O2_PPM / 1e4} %. ${fauna} curled up at ~30 % metabolism.${lost}`,
       };
     case 'lethal_anoxia':
       return {
         title: 'Lethal anoxia',
-        detail: `O₂ below ${LETHAL_ANOXIA_ENTER_O2_PPM / 1e4} %. Aerobic life has stopped for ${fauna}.`,
+        detail: `O₂ below ${LETHAL_ANOXIA_ENTER_O2_PPM / 1e4} %. Aerobic life has stopped for ${fauna}.${lost}`,
       };
+  }
+}
+
+/** Free water below this (mL) is a trace that drains into the clay balls' films, not a water table. */
+export const TRACE_FREE_WATER_ML = 0.5;
+
+/** The water level as a signed height over the soil surface: "+1.2" standing, "−5.9" below, "—" with no free water. */
+export function formatWaterLevel(water: Hydrology): string {
+  if (water.stratum === 'none' || water.freeMl < TRACE_FREE_WATER_ML) return '—';
+  const v = water.levelCm;
+  if (Math.abs(v) < 0.05) return '0.0';
+  return `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(1)}`;
+}
+
+/** Where the free water is, in words. */
+export function describeWater(water: Hydrology, canopyTopCm = Infinity): string {
+  if (water.freeMl < TRACE_FREE_WATER_ML) return 'none: all held at field capacity';
+  switch (water.stratum) {
+    case 'none':
+      return 'none: all held at field capacity';
+    case 'drainage':
+      return 'pooled in the clay balls';
+    case 'mesh':
+    case 'charcoal':
+      return 'up to the charcoal';
+    case 'soil':
+      return 'rising through the soil';
+    case 'surface':
+      return water.standingCm > canopyTopCm ? 'over the top of the moss' : 'standing on the soil';
   }
 }
 
@@ -363,6 +423,7 @@ export function createHud(regions: HudRegions, callbacks: HudCallbacks, history:
   );
   speedSelect.addEventListener('change', () => callbacks.onSpeedChange(speedSelect.value));
   const openChip = el('span', { class: 'pill-chip', hidden: true, title: 'The cork is out: the jar trades air with the room' }, 'Open');
+  const floodChip = el('span', { class: 'pill-flag', id: 'flood-chip', hidden: true, title: 'Water stands over the soil' }, 'Flooded');
   const pill = el(
     'div',
     { class: 'pill', role: 'group', 'aria-label': 'Playback' },
@@ -370,6 +431,7 @@ export function createHud(regions: HudRegions, callbacks: HudCallbacks, history:
     el('span', { class: 'pill-clock', 'aria-label': 'Simulation clock' }, clockIcon, clockDay, clockTime),
     speedSelect,
     openChip,
+    floodChip,
   );
   regions.pill.replaceChildren(pill);
   let playKey = '';
@@ -396,10 +458,31 @@ export function createHud(regions: HudRegions, callbacks: HudCallbacks, history:
 
   const soilGauge = gauge('Soil water, 0–50 mm', [
     { at: WILTING_POINT_MM / SOIL_WATER_CAPACITY_MM, title: `Wilting point ${WILTING_POINT_MM} mm` },
+    { at: FIELD_CAPACITY_MM / SOIL_WATER_CAPACITY_MM, title: `Field capacity ${FIELD_CAPACITY_MM} mm` },
   ]);
   const soil = readout('Soil water', 'mm', soilGauge.root);
   const moss = readout('Moss', 'g fresh');
   const detritus = readout('Detritus', 'g dry');
+  const waterTable = readout('Water table', 'cm');
+  waterTable.root.title = 'Height of the free water above (+) or below (−) the soil surface';
+  const freeWater = readout('Free water', 'mL');
+  freeWater.root.title = 'Water beyond field capacity: the water table plus anything standing on the soil';
+  const pores = readout('Soil pores', '% full');
+  const pourButton = el(
+    'button',
+    { type: 'button', id: 'pour-water', class: 'btn', title: `Lift the cork and pour ${POUR_INCREMENT_ML} mL onto the moss` },
+    icon(ICONS.pour, 'btn-icon'),
+    el('span', { class: 'btn-label' }, `Pour ${POUR_INCREMENT_ML} mL`),
+  );
+  pourButton.addEventListener('click', () => callbacks.onPour());
+  const syphonButton = el(
+    'button',
+    { type: 'button', id: 'syphon-water', class: 'btn', title: `Syphon ${POUR_INCREMENT_ML} mL of free water out through the neck` },
+    icon(ICONS.syphon, 'btn-icon'),
+    el('span', { class: 'btn-label' }, `Syphon ${POUR_INCREMENT_ML} mL`),
+  );
+  syphonButton.addEventListener('click', () => callbacks.onSyphon());
+  const waterNote = el('p', { class: 'control-note', id: 'water-note' });
   const lightRow = readout('Light', 'µmol/m²/s');
   const air = readout('Air', '°C');
   const placement = segmented('light', 'Placement', LIGHT_OPTIONS, (id) => callbacks.onLightChange(id as LightLevelName));
@@ -452,6 +535,13 @@ export function createHud(regions: HudRegions, callbacks: HudCallbacks, history:
       health,
       trends.root,
       group('Pools', 3, [soil.root, moss.root, detritus.root]),
+      group(
+        'Water',
+        3,
+        [waterTable.root, freeWater.root, pores.root],
+        el('div', { class: 'control-row' }, pourButton, syphonButton),
+        waterNote,
+      ),
       group('Light', 2, [lightRow.root, air.root], placement.root),
       el(
         'section',
@@ -498,11 +588,13 @@ export function createHud(regions: HudRegions, callbacks: HudCallbacks, history:
       }
       if (speedSelect.value !== view.speed.id) speedSelect.value = view.speed.id;
       openChip.hidden = view.sealed;
+      const hydro = hydrologyOf(state.soilWaterMm, state.standingWaterMm);
+      floodChip.hidden = hydro.standingCm <= 0;
       if (statusDot.dataset.status !== state.healthStatus) statusDot.dataset.status = state.healthStatus;
 
       // Health.
       if (health.dataset.status !== state.healthStatus) health.dataset.status = state.healthStatus;
-      const copy = healthCopy(state);
+      const copy = healthCopy(state, view.drowned);
       setText(healthTitle, copy.title);
       setText(healthDetail, copy.detail);
 
@@ -510,11 +602,34 @@ export function createHud(regions: HudRegions, callbacks: HudCallbacks, history:
       const soilNote =
         state.soilWaterMm < WILTING_POINT_MM
           ? 'below wilting point'
-          : state.soilWaterMm > SOIL_WATER_CAPACITY_MM * 0.84
-            ? 'waterlogged'
-            : '';
+          : hydro.soilSaturation >= 0.999
+            ? 'saturated'
+            : hydro.soilSaturation > SOIL_ANOXIA_ONSET_SATURATION
+              ? 'waterlogged'
+              : '';
       soil.set(formatFixed(state.soilWaterMm, 1), soilNote);
       soilGauge.set(state.soilWaterMm / SOIL_WATER_CAPACITY_MM);
+
+      // Water.
+      waterTable.set(formatWaterLevel(hydro), describeWater(hydro, view.canopyTopCm));
+      freeWater.set(
+        integer.format(hydro.freeMl),
+        hydro.standingMl >= 0.5 ? `${integer.format(hydro.standingMl)} mL standing` : '',
+      );
+      pores.set(
+        integer.format(hydro.soilSaturation * 100),
+        hydro.soilSaturation >= 0.999 ? 'anoxic' : hydro.soilSaturation > SOIL_ANOXIA_ONSET_SATURATION ? 'suffocating' : '',
+      );
+      pourButton.disabled = !view.canPour;
+      syphonButton.disabled = !view.canSyphon;
+      setText(
+        waterNote,
+        !view.canPour
+          ? `Flooded as deep as the jar allows (${MAX_STANDING_WATER_MM / 10} cm over the soil). Syphon some off to let it recover.`
+          : hydro.standingCm > 0
+            ? 'The substrate is saturated: microbes in the soil and litter have stopped breathing, and drowned moss trades gas 85 % more slowly.'
+            : 'Each pour first soaks the soil to field capacity; the rest drains to the clay balls, where the water table rises.',
+      );
       moss.set(formatFixed(state.mossBiomassGrams, 2));
       detritus.set(formatFixed(state.detritusGrams, 2));
 
@@ -543,13 +658,17 @@ export function createHud(regions: HudRegions, callbacks: HudCallbacks, history:
       water.set(formatFixed(waterGrams, 2), `Δ ${formatDrift(view.drift.hydrogenUmol)}`);
       gasSum.set(integer.format(view.ledger.co2PlusO2Umol), `Δ ${formatDrift(view.drift.co2PlusO2Umol)}`);
       const b = view.boundary;
-      const exchanged = b.ventCo2 !== 0 || b.ventO2 !== 0 || b.ventWater !== 0;
+      const exchanged = b.ventCo2 !== 0 || b.ventO2 !== 0 || b.ventWater !== 0 || b.addedWater !== 0;
       exchange.hidden = !exchanged;
       if (exchanged) {
         const signed = (v: number, digits: number): string => `${v > 0 ? '+' : v < 0 ? '−' : ''}${formatFixed(Math.abs(v), digits)}`;
+        const poured =
+          view.pouredMl > 0 || view.syphonedMl > 0
+            ? ` Poured in ${integer.format(view.pouredMl)} mL, syphoned out ${integer.format(view.syphonedMl)} mL.`
+            : '';
         setText(
           exchange,
-          `Through the neck since sealing: CO₂ ${signed(b.ventCo2, 1)} µmol, O₂ ${signed(b.ventO2, 1)} µmol, water ${signed((b.ventWater * MOLAR_MASS_H2O) / 1e6, 2)} g.`,
+          `Through the neck since sealing: CO₂ ${signed(b.ventCo2, 1)} µmol, O₂ ${signed(b.ventO2, 1)} µmol, water vapour ${signed((b.ventWater * MOLAR_MASS_H2O) / 1e6, 2)} g.${poured}`,
         );
       }
     },

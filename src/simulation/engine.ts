@@ -28,6 +28,17 @@
  * through the open neck to and from room air (Fick's first law). Every
  * micromole that crosses is reported in StepFluxes (ventCo2, ventO2,
  * ventWater), so the budget still closes exactly: see boundaryLedger().
+ *
+ * Flooding. pourWater() and syphonWater() move liquid water through the neck
+ * (StepFluxes.addedWater). The substrate holds 50 mm when saturated; beyond
+ * that, water stands on the surface (standingWaterMm) and takes room from the
+ * headspace. While the neck is open for a pour or syphon, the air displaced
+ * by rising water leaves — carrying CO₂, O₂ and vapour in proportion — and air
+ * drawn in by falling water arrives from the room; both are booked as vent
+ * fluxes. A sealed jar keeps its air between those moments, so headspaceMl,
+ * and with it the ppm basis, only changes at an event. Waterlogged soil chokes
+ * decomposition (simulation/habitat.ts), and submerged moss exchanges gases
+ * 85 % more slowly.
  */
 import {
   AIR_GLASS_WEIGHT,
@@ -49,10 +60,15 @@ import {
   DECOMPOSITION_DRY_LIMIT_MM,
   DECOMPOSITION_MOIST_OPTIMUM_MM,
   DECOMPOSITION_RATE_PER_DAY,
+  DIFFUSIVITY_CO2_M2_S,
+  DIFFUSIVITY_H2O_M2_S,
+  DIFFUSIVITY_O2_M2_S,
   FAUNA_FOOD_HALF_SATURATION_G,
   FAUNA_O2_HALF_SATURATION_PPM,
+  FIELD_CAPACITY_MM,
   GAS_CONSTANT_J_PER_MOL_K,
   GLASS_VAPOR_EXCHANGE_PER_MIN,
+  HEADSPACE_ML,
   HEADSPACE_VOLUME_M3,
   HYPOXIC_TORPOR_ENTER_O2_PPM,
   HYPOXIC_TORPOR_EXIT_O2_PPM,
@@ -64,10 +80,12 @@ import {
   MAGNUS_A_PA,
   MAGNUS_B,
   MAGNUS_C_DEG,
+  MAX_STANDING_WATER_MM,
   MAX_STEP_MINUTES,
   MICROBE_O2_HALF_SATURATION_PPM,
   MINUTES_PER_DAY,
   MINUTES_PER_HOUR,
+  ML_PER_MM_SOIL_WATER,
   MOLAR_MASS_CH2O,
   MOLAR_MASS_CO2,
   MOLAR_MASS_H2O,
@@ -96,8 +114,10 @@ import {
   ROOM_TEMP_AMPLITUDE_C,
   ROOM_TEMP_PEAK_PHASE,
   SIM_DT_MINUTES,
+  SOIL_DECOMPOSER_SHARE,
   SOIL_WATER_CAPACITY_MM,
   SPRINGTAIL_RESPIRATION_UMOL_PER_HOUR,
+  SUBMERGED_GAS_EXCHANGE_REDUCTION,
   SUBSTRATE_TEMP_AMPLITUDE_C,
   SUBSTRATE_TEMP_LAG_PHASE,
   SUNRISE_PHASE,
@@ -105,19 +125,20 @@ import {
   SURFACE_DRYING_SCALE_MM,
   SURFACE_VAPOR_EXCHANGE_PER_MIN,
   TORPOR_METABOLIC_FACTOR,
+  TOTAL_GAS_UMOL,
   UMOL_CH2O_PER_GRAM,
   UMOL_H2O_PER_ML,
   UMOL_H2O_PER_MM_SOIL_WATER,
+  UMOL_PER_PPM,
   VENT_RATE_CO2_PER_MIN,
   VENT_RATE_H2O_PER_MIN,
   VENT_RATE_O2_PER_MIN,
-  WATERLOGGING_ONSET_MM,
-  WATERLOGGING_SUPPRESSION,
   WILTING_POINT_MM,
   ZERO_CELSIUS_K,
   ppmToUmol,
-  umolToPpm,
+  ventRatePerMinute,
 } from './constants';
+import { SATURATION_MM, headspaceForStanding, livingLayer, soilAeration, submergedFraction } from './habitat';
 
 // ─── Public state ────────────────────────────────────────────────────────────
 
@@ -132,14 +153,17 @@ export interface TerrariumState {
   co2Ppm: number; // Baseline: ~1000 ppm (~62.4 µmol)
   o2Ppm: number; // Baseline: ~209,500 ppm (~13,070 µmol / 20.95%)
   // Water Pools
-  soilWaterMm: number; // Capacity: max 50.0 mm, wilting point 8.0 mm
+  soilWaterMm: number; // Capacity: max 50.0 mm, wilting point 8.0 mm (field capacity 25 mm; free water above it)
+  standingWaterMm: number; // Flooding: water standing over the saturated substrate, mm deep (1 mm ≈ 7.09 mL)
   relativeHumidity: number; // 0.0 to 100.0%
   condensedWaterMl: number; // 0.0 to 1.2 mL (dew on inner glass)
   // Biomass & Trophic Pools
   mossBiomassGrams: number; // Baseline: ~3.0 g fresh weight (~0.6 g dry weight)
   detritusGrams: number; // dry weight of litter
-  isopodCount: number; // Fixed at 2 for Phase 1
-  springtailCount: number; // Fixed at 30 for Phase 1
+  isopodCount: number; // Living pill bugs: 2, fewer once any have drowned
+  springtailCount: number; // Fixed at 30
+  // Headspace
+  headspaceMl: number; // Air over the substrate and standing water: 1500 mL unless flooded; set at each pour or syphon
   // Health & Diagnostic State
   healthStatus: HealthStatus;
 }
@@ -362,7 +386,7 @@ export function saturationVaporPressurePa(tempC: number): number {
   return MAGNUS_A_PA * Math.exp((MAGNUS_B * tempC) / (tempC + MAGNUS_C_DEG));
 }
 
-/** Water vapour the 1.5 L headspace holds at saturation (µmol); ≈ 1436 µmol (25.9 mg) at 20 °C. */
+/** Water vapour the full 1.5 L headspace holds at saturation (µmol); ≈ 1436 µmol (25.9 mg) at 20 °C. */
 export function saturationVaporUmol(tempC: number): number {
   return (
     ((saturationVaporPressurePa(tempC) * HEADSPACE_VOLUME_M3) /
@@ -397,12 +421,22 @@ export function mossTurgor(soilWaterMm: number): number {
   return smoothstep(WILTING_POINT_MM, MOSS_OPTIMAL_SOIL_WATER_MM, soilWaterMm);
 }
 
-/** Decomposer activity: limited by drought, then by waterlogging as pores flood. */
-export function decomposerMoisture(soilWaterMm: number): number {
+/**
+ * Decomposer activity: limited by drought, then suffocated by water. Half the
+ * microbes work in the soil, where they choke off once its pores are more than
+ * 80 % flooded; the other half work in the leaf litter, and stop wherever
+ * standing water covers it (`litterAeration` is the share still in air).
+ */
+export function decomposerMoisture(soilWaterMm: number, litterAeration = 1): number {
   return (
     smoothstep(DECOMPOSITION_DRY_LIMIT_MM, DECOMPOSITION_MOIST_OPTIMUM_MM, soilWaterMm) *
-    (1 - WATERLOGGING_SUPPRESSION * smoothstep(WATERLOGGING_ONSET_MM, SOIL_WATER_CAPACITY_MM, soilWaterMm))
+    (SOIL_DECOMPOSER_SHARE * soilAeration(soilWaterMm) + (1 - SOIL_DECOMPOSER_SHARE) * litterAeration)
   );
+}
+
+/** Moss gas exchange left when standing water covers `submerged` (0–1) of the carpet. */
+export function mossGasExchange(submerged: number): number {
+  return 1 - SUBMERGED_GAS_EXCHANGE_REDUCTION * submerged;
 }
 
 /** Relative water activity of the moss/soil surface. */
@@ -451,13 +485,81 @@ export function nextHealthStatus(current: HealthStatus, o2Ppm: number): HealthSt
 
 const MOSS_UMOL_PER_FRESH_GRAM = MOSS_DRY_MATTER_FRACTION * UMOL_CH2O_PER_GRAM;
 
-export function toInventory(state: TerrariumState): Inventory {
-  const vaporCapacity = saturationVaporUmol(airTemperatureC(phaseOf(state.simTimeMinutes)));
+/**
+ * How gases are counted for a given air space. ppm are mole fractions of the
+ * headspace air, which holds 41.6 µmol per mL (62 400 µmol in the full 1.5 L);
+ * standing water shrinks it, and with it the vapour it can hold and the
+ * Fick's-law exchange through the neck.
+ */
+interface GasBasis {
+  readonly headspaceMl: number;
+  /** Air space as a fraction of the full 1.5 L headspace. */
+  readonly scale: number;
+  readonly umolPerPpm: number;
+  /** Room air's CO₂, O₂ and vapour, as µmol in this air space. */
+  readonly roomCo2Umol: number;
+  readonly roomO2Umol: number;
+  readonly roomVaporUmol: number;
+  /** Fick's-law relaxation rates through the open neck (per minute)… */
+  readonly ventCo2PerMin: number;
+  readonly ventO2PerMin: number;
+  readonly ventH2oPerMin: number;
+  /** …and the share of the gap each closes in one fixed step. */
+  readonly ventCo2PerStep: number;
+  readonly ventO2PerStep: number;
+}
+
+/** Vapour the headspace would hold if it were filled with room air (µmol). */
+const ROOM_VAPOR_UMOL = (ROOM_AIR_RELATIVE_HUMIDITY / 100) * saturationVaporUmol(ROOM_AIR_TEMP_C);
+
+const FULL_HEADSPACE: GasBasis = Object.freeze({
+  headspaceMl: HEADSPACE_ML,
+  scale: 1,
+  umolPerPpm: UMOL_PER_PPM,
+  roomCo2Umol: ppmToUmol(ROOM_AIR_CO2_PPM),
+  roomO2Umol: ppmToUmol(ROOM_AIR_O2_PPM),
+  roomVaporUmol: ROOM_VAPOR_UMOL,
+  ventCo2PerMin: VENT_RATE_CO2_PER_MIN,
+  ventO2PerMin: VENT_RATE_O2_PER_MIN,
+  ventH2oPerMin: VENT_RATE_H2O_PER_MIN,
+  ventCo2PerStep: -Math.expm1(-VENT_RATE_CO2_PER_MIN * SIM_DT_MINUTES),
+  ventO2PerStep: -Math.expm1(-VENT_RATE_O2_PER_MIN * SIM_DT_MINUTES),
+});
+
+function gasBasisFor(headspaceMl: number): GasBasis {
+  if (headspaceMl === HEADSPACE_ML) return FULL_HEADSPACE;
+  const scale = headspaceMl / HEADSPACE_ML;
+  const co2 = ventRatePerMinute(DIFFUSIVITY_CO2_M2_S, headspaceMl);
+  const o2 = ventRatePerMinute(DIFFUSIVITY_O2_M2_S, headspaceMl);
   return {
-    co2: ppmToUmol(state.co2Ppm),
-    o2: ppmToUmol(state.o2Ppm),
+    headspaceMl,
+    scale,
+    umolPerPpm: UMOL_PER_PPM * scale,
+    roomCo2Umol: FULL_HEADSPACE.roomCo2Umol * scale,
+    roomO2Umol: FULL_HEADSPACE.roomO2Umol * scale,
+    roomVaporUmol: ROOM_VAPOR_UMOL * scale,
+    ventCo2PerMin: co2,
+    ventO2PerMin: o2,
+    ventH2oPerMin: ventRatePerMinute(DIFFUSIVITY_H2O_M2_S, headspaceMl),
+    ventCo2PerStep: -Math.expm1(-co2 * SIM_DT_MINUTES),
+    ventO2PerStep: -Math.expm1(-o2 * SIM_DT_MINUTES),
+  };
+}
+
+/** Moles of air in a state's headspace (µmol): N_total, 62 400 µmol unless water stands in the jar. */
+export function headspaceGasUmol(state: Pick<TerrariumState, 'headspaceMl'>): number {
+  return TOTAL_GAS_UMOL * (state.headspaceMl / HEADSPACE_ML);
+}
+
+export function toInventory(state: TerrariumState): Inventory {
+  const basis = gasBasisFor(state.headspaceMl);
+  const vaporCapacity = saturationVaporUmol(airTemperatureC(phaseOf(state.simTimeMinutes))) * basis.scale;
+  return {
+    co2: state.co2Ppm * basis.umolPerPpm,
+    o2: state.o2Ppm * basis.umolPerPpm,
     vapor: (state.relativeHumidity / 100) * vaporCapacity,
-    soilWater: state.soilWaterMm * UMOL_H2O_PER_MM_SOIL_WATER,
+    // Water standing on the saturated substrate is part of the same liquid pool.
+    soilWater: (state.soilWaterMm + state.standingWaterMm) * UMOL_H2O_PER_MM_SOIL_WATER,
     condensate: state.condensedWaterMl * UMOL_H2O_PER_ML,
     mossCH2O: state.mossBiomassGrams * MOSS_UMOL_PER_FRESH_GRAM,
     detritusCH2O: state.detritusGrams * UMOL_CH2O_PER_GRAM,
@@ -470,24 +572,30 @@ interface Working {
   readonly isopods: number;
   readonly springtails: number;
   readonly inv: Inventory;
+  readonly basis: GasBasis;
 }
 
 function fromWorking(w: Working): TerrariumState {
   const phase = phaseOf(w.t);
-  const vaporCapacity = saturationVaporUmol(airTemperatureC(phase));
-  const { inv } = w;
+  const { inv, basis } = w;
+  const vaporCapacity = saturationVaporUmol(airTemperatureC(phase)) * basis.scale;
+  // Liquid beyond the 50 mm the pores hold stands on the surface.
+  const bedMm = inv.soilWater / UMOL_H2O_PER_MM_SOIL_WATER;
+  const flooded = bedMm > SATURATION_MM;
   return {
     simTimeMinutes: w.t,
     dayNightPhase: phase,
-    co2Ppm: umolToPpm(inv.co2),
-    o2Ppm: umolToPpm(inv.o2),
-    soilWaterMm: inv.soilWater / UMOL_H2O_PER_MM_SOIL_WATER,
+    co2Ppm: inv.co2 / basis.umolPerPpm,
+    o2Ppm: inv.o2 / basis.umolPerPpm,
+    soilWaterMm: flooded ? SATURATION_MM : bedMm,
+    standingWaterMm: flooded ? bedMm - SATURATION_MM : 0,
     relativeHumidity: (100 * inv.vapor) / vaporCapacity,
     condensedWaterMl: inv.condensate / UMOL_H2O_PER_ML,
     mossBiomassGrams: inv.mossCH2O / MOSS_UMOL_PER_FRESH_GRAM,
     detritusGrams: inv.detritusCH2O / UMOL_CH2O_PER_GRAM,
     isopodCount: w.isopods,
     springtailCount: w.springtails,
+    headspaceMl: basis.headspaceMl,
     healthStatus: w.health,
   };
 }
@@ -581,6 +689,8 @@ export interface StepFluxes {
   ventO2: number;
   /** Water vapour entering from the room (negative: lost to the room). */
   ventWater: number;
+  /** Liquid water poured in through the neck (negative: syphoned out). */
+  addedWater: number;
   /** Simulated minutes these totals cover. */
   minutes: number;
 }
@@ -598,6 +708,7 @@ export function zeroFluxes(): StepFluxes {
     ventCo2: 0,
     ventO2: 0,
     ventWater: 0,
+    addedWater: 0,
     minutes: 0,
   };
 }
@@ -610,23 +721,25 @@ export function accumulateFluxes(into: StepFluxes, from: StepFluxes): StepFluxes
 
 /**
  * What crossed the jar's boundary, as a change in each conserved total. While
- * sealed this is zero; unsealed, the ledger must move by exactly this much.
+ * sealed this is zero; unsealed, or across a pour or a syphon, the ledger must
+ * move by exactly this much.
  */
 export function boundaryLedger(f: StepFluxes): MassLedger {
+  const water = f.ventWater + f.addedWater;
   return {
     carbonUmol: f.ventCo2,
-    hydrogenUmol: 2 * f.ventWater,
-    oxygenUmol: 2 * f.ventCo2 + 2 * f.ventO2 + f.ventWater,
+    hydrogenUmol: 2 * water,
+    oxygenUmol: 2 * f.ventCo2 + 2 * f.ventO2 + water,
     co2PlusO2Umol: f.ventCo2 + f.ventO2,
-    reactiveMassMg: (f.ventCo2 * MOLAR_MASS_CO2 + f.ventO2 * MOLAR_MASS_O2 + f.ventWater * MOLAR_MASS_H2O) / 1000,
+    reactiveMassMg: (f.ventCo2 * MOLAR_MASS_CO2 + f.ventO2 * MOLAR_MASS_O2 + water * MOLAR_MASS_H2O) / 1000,
   };
 }
 
-/** Net change of headspace CO₂ implied by a set of fluxes, in ppm per hour. */
-export function netCo2PpmPerHour(f: StepFluxes): number {
+/** Net change of headspace CO₂ implied by a set of fluxes, in ppm per hour of a `headspaceMl` air space. */
+export function netCo2PpmPerHour(f: StepFluxes, headspaceMl: number = HEADSPACE_ML): number {
   if (f.minutes <= 0) return 0;
   const net = f.mossRespiration + f.decomposition + f.faunaRespiration - f.photosynthesis;
-  return (umolToPpm(net) / f.minutes) * MINUTES_PER_HOUR;
+  return (net / gasBasisFor(headspaceMl).umolPerPpm / f.minutes) * MINUTES_PER_HOUR;
 }
 
 // ─── Process rates ───────────────────────────────────────────────────────────
@@ -640,27 +753,45 @@ const SPRINGTAIL_PER_MIN = SPRINGTAIL_RESPIRATION_UMOL_PER_HOUR / MINUTES_PER_HO
 
 /** Instantaneous reaction rates (µmol per minute), written into `out` in REACTION_NAMES order. */
 function reactionRates(w: Working, ppfd: number, tempC: number, out: Float64Array): void {
-  const { inv } = w;
+  const { inv, basis } = w;
   const mossDryG = Math.max(0, inv.mossCH2O) / UMOL_CH2O_PER_GRAM;
   const detritusG = Math.max(0, inv.detritusCH2O) / UMOL_CH2O_PER_GRAM;
-  const co2Ppm = umolToPpm(inv.co2);
-  const o2Ppm = umolToPpm(inv.o2);
-  const soilMm = inv.soilWater / UMOL_H2O_PER_MM_SOIL_WATER;
+  const co2Ppm = inv.co2 / basis.umolPerPpm;
+  const o2Ppm = inv.o2 / basis.umolPerPpm;
+  const bedMm = inv.soilWater / UMOL_H2O_PER_MM_SOIL_WATER;
+  const soilMm = bedMm > SATURATION_MM ? SATURATION_MM : bedMm;
   const turgor = mossTurgor(soilMm);
+
+  // Standing water drowns the litter and, as it rises, the moss carpet.
+  let mossExchange = 1;
+  let litterAeration = 1;
+  if (bedMm > SATURATION_MM) {
+    const standingCm = (bedMm - SATURATION_MM) / 10;
+    const layer = livingLayer(detritusG, Math.max(0, inv.mossCH2O) / MOSS_UMOL_PER_FRESH_GRAM);
+    mossExchange = mossGasExchange(submergedFraction(standingCm, layer.mossBaseCm, layer.canopyTopCm));
+    litterAeration = 1 - submergedFraction(standingCm, 0, layer.litterCm);
+  }
 
   const canopy = MOSS_CANOPY_SATURATION_G_DRY * (1 - Math.exp(-mossDryG / MOSS_CANOPY_SATURATION_G_DRY));
   const light = ppfd / (ppfd + LIGHT_HALF_SATURATION_PPFD);
   const co2Above = Math.max(0, co2Ppm - CO2_COMPENSATION_PPM);
   const carbonSupply = co2Above / (co2Above + CO2_HALF_SATURATION_PPM);
   out[0] =
-    PHOTOSYNTHESIS_MAX_PER_MIN * canopy * light * carbonSupply * turgor * q10Factor(Q10_PHOTOSYNTHESIS, tempC);
+    PHOTOSYNTHESIS_MAX_PER_MIN *
+    canopy *
+    light *
+    carbonSupply *
+    turgor *
+    q10Factor(Q10_PHOTOSYNTHESIS, tempC) *
+    mossExchange;
 
   out[1] =
     MOSS_RESPIRATION_PER_MIN *
     mossDryG *
     (MOSS_DORMANT_RESPIRATION_FRACTION + (1 - MOSS_DORMANT_RESPIRATION_FRACTION) * turgor) *
     q10Factor(Q10_MOSS_RESPIRATION, tempC) *
-    oxygenLimitation(o2Ppm, MOSS_O2_HALF_SATURATION_PPM);
+    oxygenLimitation(o2Ppm, MOSS_O2_HALF_SATURATION_PPM) *
+    mossExchange;
 
   out[2] = Math.max(0, inv.mossCH2O) * SENESCENCE_PER_MIN * (1 + MOSS_DROUGHT_SENESCENCE_FACTOR * (1 - turgor));
 
@@ -668,7 +799,7 @@ function reactionRates(w: Working, ppfd: number, tempC: number, out: Float64Arra
     Math.max(0, inv.detritusCH2O) *
     DECOMPOSITION_PER_MIN *
     q10Factor(Q10_DECOMPOSITION, tempC) *
-    decomposerMoisture(soilMm) *
+    decomposerMoisture(soilMm, litterAeration) *
     oxygenLimitation(o2Ppm, MICROBE_O2_HALF_SATURATION_PPM);
 
   const routine = w.isopods * ISOPOD_PER_MIN + w.springtails * SPRINGTAIL_PER_MIN;
@@ -731,24 +862,23 @@ const CONDENSATE_BEADING_UMOL = CONDENSATE_BEADING_ML * UMOL_H2O_PER_ML;
  * level; a surface that would give up more water than it holds is clamped to
  * what it has (an empty dew film simply stops evaporating).
  */
-/** Vapour the headspace would hold if it were filled with room air (µmol). */
-const ROOM_VAPOR_UMOL = (ROOM_AIR_RELATIVE_HUMIDITY / 100) * saturationVaporUmol(ROOM_AIR_TEMP_C);
-
 function exchangeVapor(
-  inv: Inventory,
+  w: Working,
   glassTempC: number,
   substrateTempC: number,
   dt: number,
   sealed: boolean,
   fluxes: StepFluxes,
 ): void {
+  const { inv, basis } = w;
+  const roomVapor = basis.roomVaporUmol;
   const soilMm = inv.soilWater / UMOL_H2O_PER_MM_SOIL_WATER;
-  const surfaceTarget = saturationVaporUmol(substrateTempC) * surfaceWaterActivity(soilMm);
-  const glassTarget = saturationVaporUmol(glassTempC);
+  const surfaceTarget = saturationVaporUmol(substrateTempC) * basis.scale * surfaceWaterActivity(soilMm);
+  const glassTarget = saturationVaporUmol(glassTempC) * basis.scale;
   const kSurface = SURFACE_VAPOR_EXCHANGE_PER_MIN * dt;
   const kGlass = GLASS_VAPOR_EXCHANGE_PER_MIN * dt;
   // Unsealed, the room is a third, inexhaustible reservoir pulling on the air.
-  const kRoom = sealed ? 0 : VENT_RATE_H2O_PER_MIN * dt;
+  const kRoom = sealed ? 0 : basis.ventH2oPerMin * dt;
 
   let surfaceCapped = false;
   let glassCapped = false;
@@ -761,11 +891,11 @@ function exchangeVapor(
       (inv.vapor +
         (surfaceCapped ? inv.soilWater : kSurface * surfaceTarget) +
         (glassCapped ? inv.condensate : kGlass * glassTarget) +
-        kRoom * ROOM_VAPOR_UMOL) /
+        kRoom * roomVapor) /
       (1 + (surfaceCapped ? 0 : kSurface) + (glassCapped ? 0 : kGlass) + kRoom);
     fromSurface = surfaceCapped ? inv.soilWater : kSurface * (surfaceTarget - vapor);
     fromGlass = glassCapped ? inv.condensate : kGlass * (glassTarget - vapor);
-    fromRoom = kRoom * (ROOM_VAPOR_UMOL - vapor);
+    fromRoom = kRoom * (roomVapor - vapor);
     if (!surfaceCapped && fromSurface > inv.soilWater) {
       surfaceCapped = true;
     } else if (!glassCapped && fromGlass > inv.condensate) {
@@ -787,20 +917,16 @@ function exchangeVapor(
   fluxes.ventWater += fromRoom;
 }
 
-const ROOM_CO2_UMOL = ppmToUmol(ROOM_AIR_CO2_PPM);
-const ROOM_O2_UMOL = ppmToUmol(ROOM_AIR_O2_PPM);
-const VENT_CO2_FRACTION_PER_STEP = -Math.expm1(-VENT_RATE_CO2_PER_MIN * SIM_DT_MINUTES);
-const VENT_O2_FRACTION_PER_STEP = -Math.expm1(-VENT_RATE_O2_PER_MIN * SIM_DT_MINUTES);
-
 /**
  * CO₂ and O₂ diffusing through the open neck. Each relaxes exponentially
  * towards room air, integrated exactly over the step, so it cannot overshoot.
  */
-function ventGases(inv: Inventory, dt: number, fluxes: StepFluxes): void {
-  const co2Fraction = dt === SIM_DT_MINUTES ? VENT_CO2_FRACTION_PER_STEP : -Math.expm1(-VENT_RATE_CO2_PER_MIN * dt);
-  const o2Fraction = dt === SIM_DT_MINUTES ? VENT_O2_FRACTION_PER_STEP : -Math.expm1(-VENT_RATE_O2_PER_MIN * dt);
-  const dCo2 = (ROOM_CO2_UMOL - inv.co2) * co2Fraction;
-  const dO2 = (ROOM_O2_UMOL - inv.o2) * o2Fraction;
+function ventGases(w: Working, dt: number, fluxes: StepFluxes): void {
+  const { inv, basis } = w;
+  const co2Fraction = dt === SIM_DT_MINUTES ? basis.ventCo2PerStep : -Math.expm1(-basis.ventCo2PerMin * dt);
+  const o2Fraction = dt === SIM_DT_MINUTES ? basis.ventO2PerStep : -Math.expm1(-basis.ventO2PerMin * dt);
+  const dCo2 = (basis.roomCo2Umol - inv.co2) * co2Fraction;
+  const dO2 = (basis.roomO2Umol - inv.o2) * o2Fraction;
   inv.co2 += dCo2;
   inv.o2 += dO2;
   fluxes.ventCo2 += dCo2;
@@ -812,13 +938,14 @@ function ventGases(inv: Inventory, dt: number, fluxes: StepFluxes): void {
  * condenses as fog onto the colder of the two surfaces.
  */
 function settleSupersaturation(
-  inv: Inventory,
+  w: Working,
   glassTempC: number,
   substrateTempC: number,
   fluxes: StepFluxes,
 ): void {
+  const { inv } = w;
   // Same expression as airTemperatureC(), so the state reads back exactly RH = 100 %.
-  const capacity = saturationVaporUmol(mixAirTemperature(glassTempC, substrateTempC));
+  const capacity = saturationVaporUmol(mixAirTemperature(glassTempC, substrateTempC)) * w.basis.scale;
   const excess = inv.vapor - capacity;
   if (excess <= 0) return;
   inv.vapor = capacity;
@@ -869,20 +996,20 @@ function integrate(w: Working, tEnd: number, lightLevel: number, sealed: boolean
   fluxes.faunaRespiration += extents[4]!;
 
   // 2. Open neck — gases diffuse to and from the room.
-  if (!sealed) ventGases(inv, dt, fluxes);
+  if (!sealed) ventGases(w, dt, fluxes);
 
   // 3. Water — implicit, against end-of-step temperatures.
   const phaseEnd = phaseOf(tEnd);
   const glassTempC = glassTemperatureC(phaseEnd);
   const substrateTempC = substrateTemperatureC(phaseEnd);
-  exchangeVapor(inv, glassTempC, substrateTempC, dt, sealed, fluxes);
-  settleSupersaturation(inv, glassTempC, substrateTempC, fluxes);
+  exchangeVapor(w, glassTempC, substrateTempC, dt, sealed, fluxes);
+  settleSupersaturation(w, glassTempC, substrateTempC, fluxes);
   drainCondensate(inv, dt, fluxes);
   fluxes.minutes += dt;
 
   // 4. Clock and fauna diagnostics.
   w.t = tEnd;
-  w.health = nextHealthStatus(w.health, umolToPpm(inv.o2));
+  w.health = nextHealthStatus(w.health, inv.o2 / w.basis.umolPerPpm);
 }
 
 export interface StepResult {
@@ -919,6 +1046,7 @@ export function stepDetailed(
     isopods: state.isopodCount,
     springtails: state.springtailCount,
     inv: toInventory(state),
+    basis: gasBasisFor(state.headspaceMl),
   };
   const fluxes = zeroFluxes();
   const t0 = state.simTimeMinutes;
@@ -939,6 +1067,116 @@ export function step(
   return stepDetailed(state, dtMinutes, params).state;
 }
 
+// ─── Disturbances through the neck: pouring and syphoning ────────────────────
+
+/**
+ * While the neck is open the air space settles to whatever the water leaves.
+ * Rising water pushes the jar's own air out — CO₂, O₂ and vapour in proportion,
+ * so their mole fractions (ppm, % RH) are unchanged; falling water draws room
+ * air in. Either way the gas that moved is booked as vent flux.
+ */
+function rebaseHeadspace(inv: Inventory, from: GasBasis, to: GasBasis, fluxes: StepFluxes): void {
+  if (to.headspaceMl === from.headspaceMl) return;
+  let dCo2: number;
+  let dO2: number;
+  let dVapor: number;
+  if (to.headspaceMl < from.headspaceMl) {
+    const leaving = (from.headspaceMl - to.headspaceMl) / from.headspaceMl;
+    dCo2 = -inv.co2 * leaving;
+    dO2 = -inv.o2 * leaving;
+    dVapor = -inv.vapor * leaving;
+  } else {
+    const arriving = (to.headspaceMl - from.headspaceMl) / HEADSPACE_ML;
+    dCo2 = FULL_HEADSPACE.roomCo2Umol * arriving;
+    dO2 = FULL_HEADSPACE.roomO2Umol * arriving;
+    dVapor = FULL_HEADSPACE.roomVaporUmol * arriving;
+  }
+  inv.co2 += dCo2;
+  inv.o2 += dO2;
+  inv.vapor += dVapor;
+  fluxes.ventCo2 += dCo2;
+  fluxes.ventO2 += dO2;
+  fluxes.ventWater += dVapor;
+}
+
+/** Finish an event at the state's own time: settle the air space, then read the inventory back. */
+function settleWaterEvent(state: TerrariumState, inv: Inventory, fluxes: StepFluxes): StepResult {
+  if (fluxes.addedWater === 0 && headspaceForStanding(state.standingWaterMm) === state.headspaceMl) {
+    // Nothing moved: hand the state back untouched rather than round-tripped.
+    return { state: { ...state }, fluxes };
+  }
+  const bedMm = inv.soilWater / UMOL_H2O_PER_MM_SOIL_WATER;
+  const basis = gasBasisFor(headspaceForStanding(bedMm > SATURATION_MM ? bedMm - SATURATION_MM : 0));
+  rebaseHeadspace(inv, gasBasisFor(state.headspaceMl), basis, fluxes);
+  const w: Working = {
+    t: state.simTimeMinutes,
+    health: state.healthStatus,
+    isopods: state.isopodCount,
+    springtails: state.springtailCount,
+    inv,
+    basis,
+  };
+  return { state: fromWorking(w), fluxes };
+}
+
+function checkVolume(volumeMl: number): void {
+  if (!Number.isFinite(volumeMl) || volumeMl < 0) {
+    throw new RangeError(`volumeMl must be a finite, non-negative number (got ${volumeMl})`);
+  }
+}
+
+/** Liquid water (mL) a set of event fluxes moved in (positive) or out (negative). */
+export function addedWaterMl(f: StepFluxes): number {
+  return f.addedWater / UMOL_H2O_PER_ML;
+}
+
+/**
+ * Pour room-temperature water onto the moss through the neck. It tops the soil
+ * up to field capacity, drains to the water table, saturates the stack and
+ * then stands on the surface; pouring stops at MAX_STANDING_WATER_MM. The
+ * water poured is reported as `fluxes.addedWater`. Pure.
+ */
+export function pourWater(state: TerrariumState, volumeMl: number): StepResult {
+  checkVolume(volumeMl);
+  const inv = toInventory(state);
+  const fluxes = zeroFluxes();
+  const room = Math.max(0, SATURATION_MM + MAX_STANDING_WATER_MM - (state.soilWaterMm + state.standingWaterMm));
+  const addMm = Math.min(volumeMl / ML_PER_MM_SOIL_WATER, room);
+  if (addMm > 0) {
+    const added = addMm * UMOL_H2O_PER_MM_SOIL_WATER;
+    inv.soilWater += added;
+    fluxes.addedWater += added;
+  }
+  return settleWaterEvent(state, inv, fluxes);
+}
+
+/**
+ * Syphon free water out through the neck: standing water first, then the water
+ * table, down to field capacity. Capillary water stays in the pores. Pure.
+ */
+export function syphonWater(state: TerrariumState, volumeMl: number): StepResult {
+  checkVolume(volumeMl);
+  const inv = toInventory(state);
+  const fluxes = zeroFluxes();
+  const free = Math.max(0, state.soilWaterMm + state.standingWaterMm - FIELD_CAPACITY_MM);
+  const takeMm = Math.min(volumeMl / ML_PER_MM_SOIL_WATER, free);
+  if (takeMm > 0) {
+    const taken = Math.min(takeMm * UMOL_H2O_PER_MM_SOIL_WATER, inv.soilWater);
+    inv.soilWater -= taken;
+    fluxes.addedWater -= taken;
+  }
+  return settleWaterEvent(state, inv, fluxes);
+}
+
+/**
+ * The cork comes out or goes in: the air space settles to whatever the standing
+ * water leaves, trading air with the room if evaporation or dew has changed it
+ * since the last pour or syphon. A no-op for a jar that is not flooded. Pure.
+ */
+export function equalizeHeadspace(state: TerrariumState): StepResult {
+  return settleWaterEvent(state, toInventory(state), zeroFluxes());
+}
+
 // ─── Construction & validation ───────────────────────────────────────────────
 
 /**
@@ -949,9 +1187,12 @@ export function step(
 export function createInitialState(overrides: Partial<TerrariumState> = {}): TerrariumState {
   const simTimeMinutes = overrides.simTimeMinutes ?? BASELINE_CLOCK_MINUTES;
   const o2Ppm = overrides.o2Ppm ?? BASELINE_O2_PPM;
+  // A flooded jar is saturated beneath its standing water, and has that much less air.
+  const standingWaterMm = overrides.standingWaterMm ?? 0;
+  const soilWaterMm = overrides.soilWaterMm ?? (standingWaterMm > 0 ? SATURATION_MM : BASELINE_SOIL_WATER_MM);
+  const headspaceMl = overrides.headspaceMl ?? headspaceForStanding(standingWaterMm);
   const state: TerrariumState = {
     co2Ppm: BASELINE_CO2_PPM,
-    soilWaterMm: BASELINE_SOIL_WATER_MM,
     relativeHumidity: BASELINE_RELATIVE_HUMIDITY,
     condensedWaterMl: BASELINE_CONDENSATE_ML,
     mossBiomassGrams: BASELINE_MOSS_FRESH_G,
@@ -960,6 +1201,9 @@ export function createInitialState(overrides: Partial<TerrariumState> = {}): Ter
     springtailCount: BASELINE_SPRINGTAIL_COUNT,
     healthStatus: classifyHealth(o2Ppm),
     ...overrides,
+    soilWaterMm,
+    standingWaterMm,
+    headspaceMl,
     simTimeMinutes,
     dayNightPhase: phaseOf(simTimeMinutes),
     o2Ppm,
@@ -984,12 +1228,14 @@ export function validateState(state: TerrariumState): string[] {
     'co2Ppm',
     'o2Ppm',
     'soilWaterMm',
+    'standingWaterMm',
     'relativeHumidity',
     'condensedWaterMl',
     'mossBiomassGrams',
     'detritusGrams',
     'isopodCount',
     'springtailCount',
+    'headspaceMl',
   ];
   for (const key of numeric) {
     const value = state[key];
@@ -1001,12 +1247,25 @@ export function validateState(state: TerrariumState): string[] {
     'co2Ppm',
     'o2Ppm',
     'soilWaterMm',
+    'standingWaterMm',
     'condensedWaterMl',
     'mossBiomassGrams',
     'detritusGrams',
   ];
   for (const key of nonNegative) {
     if ((state[key] as number) < 0) problems.push(`${key} must be ≥ 0 (got ${state[key]})`);
+  }
+  if (state.soilWaterMm > SOIL_WATER_CAPACITY_MM + BOUND_TOLERANCE) {
+    problems.push(`soilWaterMm ${state.soilWaterMm} exceeds the ${SOIL_WATER_CAPACITY_MM} mm the pores hold`);
+  }
+  if (state.standingWaterMm > BOUND_TOLERANCE && state.soilWaterMm < SOIL_WATER_CAPACITY_MM - BOUND_TOLERANCE) {
+    problems.push('standing water needs a saturated substrate beneath it (soilWaterMm = 50)');
+  }
+  if (state.headspaceMl <= 0 || state.headspaceMl > HEADSPACE_ML + BOUND_TOLERANCE) {
+    problems.push(`headspaceMl must be within (0, ${HEADSPACE_ML}] mL (got ${state.headspaceMl})`);
+  }
+  if (state.standingWaterMm * ML_PER_MM_SOIL_WATER >= HEADSPACE_ML) {
+    problems.push('standing water cannot fill the whole jar');
   }
   if (state.co2Ppm + state.o2Ppm > 1e6) problems.push('co2Ppm + o2Ppm cannot exceed 1,000,000 ppm');
   if (state.relativeHumidity < 0 || state.relativeHumidity > 100 + BOUND_TOLERANCE) {

@@ -33,14 +33,17 @@ export interface IndependentTotals {
 }
 
 export function independentTotals(s: TerrariumState): IndependentTotals {
-  const umolPerPpm = 62_400 / 1e6; // N_total = 62 400 µmol
+  // N_total = 62 400 µmol in the full 1.5 L; standing water leaves less air (and less room for vapour).
+  const airShare = s.headspaceMl / 1500;
+  const umolPerPpm = (62_400 * airShare) / 1e6;
   const mlPerMm = (Math.PI * 4.75 ** 2) / 10; // 9.5 cm bore
   const waterUmolPerMl = (0.9982 / 18.015) * 1e6;
 
   const co2 = s.co2Ppm * umolPerPpm;
   const o2 = s.o2Ppm * umolPerPpm;
-  const vapor = (s.relativeHumidity / 100) * saturationVaporUmol(airTemperatureC(s.dayNightPhase));
-  const soil = s.soilWaterMm * mlPerMm * waterUmolPerMl;
+  const vapor = (s.relativeHumidity / 100) * saturationVaporUmol(airTemperatureC(s.dayNightPhase)) * airShare;
+  // Water in the substrate's pores plus any standing on it.
+  const soil = (s.soilWaterMm + s.standingWaterMm) * mlPerMm * waterUmolPerMl;
   const dew = s.condensedWaterMl * waterUmolPerMl;
   const mossDryUmol = ((s.mossBiomassGrams * 0.2) / 30.026) * 1e6; // CH₂O in 20 % dry matter
   const mossTissueWaterUmol = ((s.mossBiomassGrams * 0.8) / 18.015) * 1e6; // the other 80 %

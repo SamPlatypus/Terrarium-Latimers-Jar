@@ -15,25 +15,37 @@ biomass.
   - rolling 24 h and 7 d sparklines;
   - an **Unseal jar** switch that opens the jar to room air without breaking
     the mass budget.
+- **Phase 3** adds the **flood**:
+  - **Pour** and **Syphon** water through the neck;
+  - a water table that rises through the clay balls, the charcoal and the soil
+    pores before standing on the moss;
+  - soil that suffocates as its pores flood, and moss whose gas exchange
+    stalls under water;
+  - pill bugs that flee up the glass and can drown;
+  - springtails that raft on the surface film.
 
 | Desktop: loupe and telemetry drawer | Phone, dark theme: loupe on a pill bug |
 | --- | --- |
 | ![The full-screen jar with labelled strata, a loupe magnifying a pill bug, and the telemetry drawer showing CO₂, O₂, humidity and dew sparklines](docs/desktop.png) | ![The full-screen jar on a phone with the loupe over the litter and the playback pill at the bottom](docs/phone.png) |
+
+| Desktop: a flood, the loupe on a springtail raft | Phone: a pill bug clinging to the glass above the water |
+| --- | --- |
+| ![The jar flooded 2.2 cm over the moss: the loupe shows a raft of springtails on the water surface beside the glass and a pill bug gripping the wall above it; the drawer's Water section reads +2.2 cm, 330 mL free, soil pores 100 % full](docs/flood-desktop.png) | ![The flooded jar on a phone: pill bugs on both walls just above the water line, the loupe on the left one, the moss under a layer of water, saturated soil and the Flooded chip in the playback pill](docs/flood-phone.png) |
 
 ## Running it
 
 ```bash
 npm install          # dev tooling only: TypeScript, Vite, Vitest, Playwright
 npm run dev          # local dev server with hot reload
-npm test             # 137 unit tests, including the conservation proofs
+npm test             # 186 unit tests, including the conservation proofs
 npm run build        # type-check, then build dist/
-npm run test:e2e     # build, then 20 browser checks on phone and desktop
+npm run test:e2e     # build, then 28 browser checks on phone and desktop
 npm run check        # type-check + unit tests + build
 ```
 
 The browser checks need Playwright's Chromium once: `npx playwright install chromium`.
 
-`npm run build` produces a **single self-contained `dist/index.html`** (~87 kB),
+`npm run build` produces a **single self-contained `dist/index.html`** (~107 kB),
 with all script and styles inlined and no fonts, CDNs or network calls. It works:
 
 - **from disk**: open `dist/index.html` straight from a file manager (`file://`);
@@ -50,7 +62,8 @@ with all script and styles inlined and no fonts, CDNs or network calls. It works
 | Telemetry drawer | **Telemetry** button; tap the jar outside the drawer to close it | <kbd>T</kbd>; <kbd>Esc</kbd> closes |
 | Loupe | **Loupe** button, then drag anywhere to inspect. Grab the lens to slide it; its **×** badge closes it | <kbd>L</kbd>; arrow keys move it while the jar has focus |
 | Roll a pill bug up | Tap it (with the loupe off) | |
-| Scatter springtails | Tap near them (with the loupe off) | |
+| Scatter springtails | Tap near them (with the loupe off), on land or on the water | |
+| Pour or syphon 50 mL | **Pour 50 mL** and **Syphon 50 mL** in the drawer under **Water** | |
 | Advance an hour, reset, unseal, light | In the drawer under **Jar** and **Light** | <kbd>→</kbd> advances an hour |
 
 Optional URL parameters, handy for sharing a moment or for screenshots:
@@ -62,8 +75,10 @@ Optional URL parameters, handy for sharing a moment or for screenshots:
 | `?light=dark\|dim\|window\|bright` | Light placement. |
 | `?at=<minutes>` | Fast-forward to an absolute simulation time (0 = day 1, 00:00). |
 | `?open` | Start with the cork out. |
+| `?pour=<mL>` | Pour this much water in as the jar opens (after any `?at`). |
 | `?drawer`, `?loupe` | Start with the drawer open or the loupe on. |
 | `?debug` | Expose a read-only `window.__latimer` handle (used by the browser tests). |
+| `?debug&faunarate=<n>` | Debug only: run the animals at n fauna minutes per second (the browser tests use 20 to see a drowning in seconds). |
 
 ## Project layout
 
@@ -71,9 +86,10 @@ Optional URL parameters, handy for sharing a moment or for screenshots:
 src/
   simulation/constants.ts   Physical constants, gas conversions, room air, thresholds
   simulation/engine.ts      Headless numerical model (pure, DOM-free)
+  simulation/habitat.ts     Strata, field capacity, the water table; litter and moss heights
   render/jarCanvas.ts       Canvas scene: environment layer + per-frame fauna and loupe
   render/fauna.ts           Pill bug and springtail agents (pure, DOM-free)
-  render/habitat.ts         Shared geometry of the living layer, in centimetres
+  render/habitat.ts         Moss-cushion layout and the habitat the animals see, in centimetres
   components/hud.ts         Floating controls, playback pill and telemetry drawer
   components/sparklines.ts  Ring buffers, sampled history and sparkline canvases
   playback.ts               Real-time pacing for the fixed-step engine
@@ -94,40 +110,51 @@ jar = step(jar);                                         // one 1-minute step
 jar = step(jar, 30 * 1440, { lightLevel: 0 });           // 30 days in a dark closet
 const { state, fluxes } = stepDetailed(jar, 360, { lightLevel: 1, sealed: false }); // 6 h uncorked
 massLedger(state);                                       // C, H, O, CO₂+O₂ and mass totals
+const flood = pourWater(state, 250);                     // 250 mL through the neck (fluxes.addedWater)
+syphonWater(flood.state, 100);                           // draw 100 mL of free water back out
 ```
 
 ## The model
 
 ### State vector
 
-The public state is exactly the Phase 1 `TerrariumState`:
+The public state is the Phase 1 `TerrariumState` plus two Phase 3 fields
+(marked ★):
 
 | Field | Unit | Baseline |
 | --- | --- | --- |
 | `simTimeMinutes` | min since day 1, 00:00 | 420 (07:00) |
 | `dayNightPhase` | 0 = midnight, 0.5 = noon | derived from time |
-| `co2Ppm` / `o2Ppm` | ppm of N_total | 1000 / 209 500 |
-| `soilWaterMm` | mm over the substrate (capacity 50, wilting 8) | 32 |
+| `co2Ppm` / `o2Ppm` | ppm of the headspace air (N_total) | 1000 / 209 500 |
+| `soilWaterMm` | mm over the substrate (saturated at 50, field capacity 25, wilting 8) | 32 |
+| ★ `standingWaterMm` | mm of water standing on the saturated substrate (1 mm ≈ 7.09 mL) | 0 |
 | `relativeHumidity` | % | 97 |
 | `condensedWaterMl` | mL of dew on the glass (0–1.2) | 0.3 |
 | `mossBiomassGrams` | g fresh (20 % dry matter) | 3.0 |
 | `detritusGrams` | g dry | 1.0 |
-| `isopodCount` / `springtailCount` | fixed populations | 2 / 30 |
+| `isopodCount` / `springtailCount` | living pill bugs (fewer once any drown) / springtails | 2 / 30 |
+| ★ `headspaceMl` | mL of air over the substrate and any standing water | 1500 |
 | `healthStatus` | `optimal` · `hypoxic_torpor` · `lethal_anoxia` | optimal |
 
 Two boundary conditions sit beside it in `SimulationParams`: the light level,
 and whether the jar is `sealed` (default `true`).
 
 Internally each step converts the state into a **molar inventory** of seven
-pools (µmol): CO₂, O₂, water vapour, soil water, dew, living moss (CH₂O plus its
-tissue water) and detritus (CH₂O). All organic matter is modelled as
-carbohydrate equivalents, CH₂O.
+pools (µmol): CO₂, O₂, water vapour, liquid water in the bed (the substrate's
+pores plus anything standing on it), dew, living moss (CH₂O plus its tissue
+water) and detritus (CH₂O). All organic matter is modelled as carbohydrate
+equivalents, CH₂O.
 
 ### Gas conversions
 
 The 1.5 L headspace holds **N_total = 62 400 µmol** at 20 °C and 1 atm. The
 ideal-gas law gives 62 357 µmol, within 0.07 %. Concentrations are ppm on that
-fixed basis, so **1 ppm = 0.0624 µmol** and **1 µmol = 16.03 ppm**.
+basis, so **1 ppm = 0.0624 µmol** and **1 µmol = 16.03 ppm**.
+
+Standing water takes room from the headspace. The air keeps 41.6 µmol per mL,
+so the basis scales with `headspaceMl`: with 172 mL standing, the jar holds
+55 240 µmol of air and 1 ppm is 0.0552 µmol. The vapour the air can hold, and
+the Fick exchange through the neck, scale with it too.
 
 ### Reactions
 
@@ -149,14 +176,15 @@ scope.
 
 Rates per minute, at 20 °C reference (Q₁₀ scaling on the substrate temperature):
 
-- **Photosynthesis** = P_max · canopy(B) · I/(I+100) · (C−60)/(C−60+500) · turgor(W).
+- **Photosynthesis** = P_max · canopy(B) · I/(I+100) · (C−60)/(C−60+500) · turgor(W) · submersion.
   P_max = 53 µmol CO₂ g⁻¹ h⁻¹, and canopy(B) = 1.5·(1−e^(−B/1.5)) g self-shades
   the moss. C is CO₂ in ppm, and the moss fixes nothing below its **60 ppm
   compensation floor**.
-- **Moss respiration** = 2.5 µmol g⁻¹ h⁻¹ · B, falling to 10 % when desiccated.
+- **Moss respiration** = 2.5 µmol g⁻¹ h⁻¹ · B, falling to 10 % when desiccated,
+  also times the submersion factor.
 - **Senescence**: the moss turns over once a year, up to 3× faster in drought.
 - **Decomposition**: 0.12825 % of the detritus per day, limited by drought and
-  waterlogging.
+  suffocated by flooding (see below).
 - **Fauna respiration**: 0.2 µmol O₂ h⁻¹ per pill bug and 0.004 per springtail,
   fed by detritus. It drops to 30 % in torpor and stops in lethal anoxia.
 - Every aerobic rate carries a normalised Michaelis–Menten O₂ term.
@@ -209,9 +237,76 @@ Every micromole that crosses the neck is reported in `StepFluxes`
 (`ventCo2`, `ventO2`, `ventWater`). `boundaryLedger()` converts it into a change
 of each conserved total, so the budget still closes exactly while unsealed.
 
+### Water: capillary water, the water table and flooding
+
+The 9.5 cm bore has a cross-section of 70.88 cm², so 1 cm of open water is
+70.9 mL, and 1 mm of "soil water" is 7.09 mL wherever it sits. The substrate
+stack shares one porosity, **70.9 %**. That is the Phase 1 capacity of 50 mm
+(354 mL) spread over the 500 mL stack. Water lives in two states
+(`simulation/habitat.ts`):
+
+1. **Capillary (bound) water** is held in the pores against gravity, up to each
+   stratum's field capacity: **25 mm** for the whole stack.
+2. **Free (gravitational) water** is everything beyond field capacity. It
+   drains to the bottom and stands as a **water table**. The table fills each
+   stratum's drained pores in turn, from the floor up. Once every pore is full,
+   the rest **stands on the surface**, over the litter and then the moss.
+
+| Stratum (floor up) | Thickness | Field capacity | Drained pores | Takes | Table rise per 50 mL |
+| --- | --- | --- | --- | --- | --- |
+| Clay-ball drainage (LECA) | 2.2 cm | 8 % | 62.9 % | 98.1 mL | 1.12 cm |
+| Mesh | 0.1 cm | 0 % | 70.9 % | 5.0 mL | — |
+| Charcoal | 0.6 cm | 25 % | 45.9 % | 19.5 mL | 1.54 cm |
+| Soil (coir and peat) | 4.15 cm | 52.3 % | 18.5 % | 54.6 mL | 3.80 cm |
+| Standing water | — | — | 100 % | 70.9 mL per cm | 0.71 cm |
+
+The baseline jar (32 mm) holds a shallow reservoir: 50 mL of free water stands
+1.1 cm deep in the clay balls, 5.9 cm below the surface. Successive 50 mL pours:
+
+| Poured | Where the water is |
+| --- | --- |
+| +50 mL | the clay balls fill; the table reaches the mesh |
+| +100 mL | the table is 2.1 cm below the surface, inside the soil |
+| +150 mL | the stack is saturated; 0.3 cm stands on the soil |
+| +250 mL | 1.7 cm stands, just over the tallest moss (1.65 cm) |
+| +553 mL | 6 cm stands: pouring stops, leaving the jar 72 % of its air |
+
+`pourWater()` tops dry soil up to field capacity before any table forms.
+`syphonWater()` draws standing water first, then the table, but never takes
+capillary water, so it stops at field capacity. Both move liquid water through
+the neck as `StepFluxes.addedWater`.
+
+**The headspace.** While the neck is open for a pour, rising water pushes out
+the air it displaces: 41.6 µmol per mL, carrying CO₂, O₂ and vapour in
+proportion, so ppm and % RH are unchanged. A syphon draws room air in instead.
+Both are booked as vent flux. Pouring 300 mL into the baseline jar sends about
+7 200 µmol of air out of the neck. The air space is also re-measured when the
+cork goes in or out (`equalizeHeadspace()`). Between those moments a sealed jar
+keeps its air, so the ppm basis never shifts while it is sealed.
+
+### Soil-pore asphyxiation and submerged moss
+
+O₂ diffuses about 10 000× more slowly through water (2 × 10⁻⁵ cm² s⁻¹) than
+through air, so flooding suffocates whatever it covers:
+
+- **Soil microbes** carry half of decomposition. Their activity is unaffected
+  up to 80 % pore saturation (the soil sits at 74 % at field capacity). Above
+  that it chokes off smoothly, and stops in fully saturated soil.
+- **Litter microbes** carry the other half, and stop wherever standing water
+  covers the litter. A saturated jar therefore decomposes at 50 %; once water
+  stands over the litter, detrital CO₂ stops altogether.
+- **Submerged moss** exchanges CO₂ and O₂ only by that slow diffusion.
+  Photosynthesis and respiration both fall by **85 %** in proportion to how
+  much of the carpet is under water.
+
+With the moss under 3 cm of water, the daily CO₂ swing falls from about
+760 ppm to about 170 ppm, and decomposition reads zero. Syphon the jar back to
+field capacity and the cycle returns within days.
+
 ### Health status
 
-Fauna health is an O₂ diagnostic with hysteresis:
+Fauna health is an O₂ diagnostic with hysteresis (drowning is separate, per
+animal):
 
 | Transition | O₂ |
 | --- | --- |
@@ -229,6 +324,9 @@ Each 1-minute step uses operator splitting:
 3. **Vapour exchange** is solved implicitly, then supersaturation and dew
    run-off are applied. All are paired transfers.
 4. **Clock and health** advance.
+
+Pours, syphons and the cork moving are instantaneous events between steps.
+Each returns its own `StepFluxes`.
 
 A step of the engine costs about 0.7 µs in a bundled build.
 
@@ -248,8 +346,9 @@ mid-afternoon.
 ## Fauna
 
 The animals are lightweight kinematic agents (`render/fauna.ts`): points with
-bounds, a few behavioural rules and a seeded random generator, with no pairwise
-collision beyond the two pill bugs turning back when they meet.
+bounds, a few behavioural rules and a seeded random generator. The only
+interactions between agents are cheap: the two pill bugs turn back when they
+meet, and rafting springtails gather along the water line.
 
 - **Fauna time.** Behaviour runs on the simulation clock, capped at one
   simulated minute per real second, so a pill bug still crawls at a legible
@@ -262,6 +361,22 @@ collision beyond the two pill bugs turning back when they meet.
     5–10 simulated minutes, then unrolls over about 90 seconds.
   - **Health:** torpor rolls them up and holds them still; lethal anoxia leaves
     them on their backs.
+  - **Floods:** they breathe through pleopodal lungs and cannot breathe under
+    water.
+    - Once the water table is within 0.8 cm of the surface, they abandon the
+      litter. They scramble up over the moss mounds towards the nearer wall,
+      then climb the glass and cling with their bodies 0.9 cm above the water.
+      They climb higher as it rises.
+    - Under water they struggle along at a third of their pace.
+    - Smooth, wet glass gives them grip only up to **4.2 cm** above the soil,
+      about three body lengths above the litter.
+    - A pill bug held under water for **30 fauna minutes** drowns, for good. It
+      sinks to the litter on its back, and the engine stops counting its
+      respiration.
+    - Any breath resets that clock. Once the table has drained 1.5 cm below
+      the surface, survivors climb back down.
+    - Because the fauna clock is capped, a drowning takes about 30 real seconds
+      at any playback speed: time enough to syphon a pill bug to safety.
 - **Springtails** (*Folsomia candida*, 30):
   - **Movement:** they wander over moss and litter, in the soil pores of the cut
     face, and up the glass.
@@ -269,6 +384,18 @@ collision beyond the two pill bugs turning back when they meet.
     ballistic arc. It is triggered when a crawling pill bug comes close, when a
     tap lands near the cluster, or now and then on its own. Hops play out in
     real time, so a tap gets a reaction even while paused.
+  - **Floods:** their hydrophobic cuticle means they never drown.
+    - Rising water pushes the soil dwellers up through the pores, then out onto
+      the surface. Whatever the water reaches floats on the meniscus: its
+      height is clamped to the water plane, never below it.
+    - Rafters drift with slow sloshing currents and gather into rafts. Their
+      bodies dimple the surface, which pulls them together (the "Cheerios
+      effect"). The meniscus climbing the hydrophilic glass pushes them off the
+      walls.
+    - They still spring off the surface film when tapped, and land back on it.
+      Glass dwellers keep climbing ahead of the water.
+  - **Ripples** spread from wherever an animal lands on, leaves or stirs the
+    water.
 
 ## Telemetry
 
@@ -286,7 +413,9 @@ real-time play, with no stepping. Memory stays constant: in the browser the
 heap held at about 2.1 MB across five simulated years.
 
 - **Metrics:** CO₂ (references at 400 ppm outdoor air and 60 ppm compensation),
-  O₂ (reference at the 12 % hypoxia threshold), relative humidity, and dew.
+  O₂ (reference at the 12 % hypoxia threshold), relative humidity, dew, and the
+  **water table** (cm above or below the soil surface, with a reference at the
+  surface).
 - **Scaling:** each Y-axis fits its own data with padding. A reference outside
   that range is named under the chart, not allowed to squash the trace.
 - **Drawing:** curves use monotone cubic interpolation, which never overshoots
@@ -296,7 +425,7 @@ heap held at about 2.1 MB across five simulated years.
 
 ## Verification
 
-`npm test` runs eight suites (137 tests):
+`npm test` runs eleven suites (186 tests):
 
 - **`conservation.test.ts`**
   - Every reaction balances C, H, O and mass, and is equimolar in CO₂/O₂.
@@ -316,6 +445,26 @@ heap held at about 2.1 MB across five simulated years.
     flux is counted.
   - Strict conservation returns once re-sealed.
   - The budget closes with the cork toggled at random from 60 random jars.
+- **`hydrology.test.ts`**
+  - The strata hold exactly 50 mm at 71 % porosity and 25 mm at field capacity.
+  - 50 mL lifts the table 1.12 cm in the clay balls.
+  - The fill order is drainage, mesh, charcoal, soil, then the surface.
+  - 177 mL saturates the stack, after which each centimetre of standing water
+    takes 70.9 mL.
+  - The table/free-water functions invert exactly, the soil saturates linearly,
+    and soil aeration chokes off above 80 % saturation.
+- **`flood.test.ts`**
+  - A pour moves exactly 50 mL. Dry soil fills to field capacity before any
+    table forms, and pouring stops at 6 cm.
+  - Syphoning takes standing water first and never capillary water.
+  - Displaced air leaves with its composition unchanged, and a syphon draws in
+    room air.
+  - The budget **closes to < 1e-14 across any sequence of pours and syphons**,
+    and to < 1e-14 over a sealed day after a flood.
+  - It also closes over random floods, syphons and seal toggles.
+  - Saturated soil halves decomposition, and drowned litter stops it.
+  - Submerged moss loses 85 % of its gas exchange, damping the daily CO₂ swing
+    below 30 %. The swing recovers after syphoning.
 - **`engine.test.ts`**: the steady state, daily cycles, light regimes, the dark
   jar's path to anoxia and recovery, moisture extremes and health hysteresis.
 - **`fauna.test.ts`**
@@ -325,6 +474,14 @@ heap held at about 2.1 MB across five simulated years.
   - Hops are 3–6 body lengths and come only near taps or crawling bugs, and
     they complete while paused.
   - A frame of agent updates costs well under 0.05 ms.
+- **`fauna-flood.test.ts`**
+  - Pill bugs evacuate a rising table over the moss mounds and cling above the
+    water, never higher than their reach.
+  - They drown after exactly 30 fauna minutes under water and stay drowned
+    after it drains. A breath resets the clock, and survivors climb down.
+  - Springtails raft with their height clamped to the water plane, including
+    through hops, and gather into rafts clear of the glass.
+  - Soil dwellers climb out of drowned pores and return when the pores drain.
 - **`sparklines.test.ts`**: ring buffers never grow, sampling lands on exact
   boundaries for multi-year runs, the day draws as a smooth wave, auto-scaling
   excludes references, and the interpolation is monotone.
@@ -344,10 +501,17 @@ heap held at about 2.1 MB across five simulated years.
   pixel-identical canvas;
 - sparklines in both windows;
 - unsealing that vents CO₂ while the ledger still balances;
-- at least 30 fps with the fauna moving.
+- pouring through to standing water and syphoning back to field capacity, with
+  the ledger balanced and the springtails rafting;
+- pill bugs climbing the glass, then drowning in a deluge deeper than their
+  reach, with the engine's living count falling to 0;
+- springtails springing off the water when tapped and landing back on it;
+- at least 30 fps with the fauna moving, and again in a flood.
 
 Measured in headless (software-rendered) Chromium, the app holds about 60 fps
-at phone size and 47–52 fps on a full-screen 2× desktop canvas.
+at phone size, with or without a flood and with the loupe on. A full-screen 2×
+desktop canvas runs at 51–53 fps, including a flooded, open jar at a month per
+second.
 
 ## The scene
 
@@ -355,8 +519,16 @@ The jar is drawn at its true proportions: a 9.5 cm bore and a 28.2 cm cavity,
 with strata of LECA, mesh, charcoal and soil. Every visual is read from the
 state:
 
-- soil darkens as it wets, and free water collects in the drainage layer near
-  saturation;
+- soil darkens as it wets;
+- free water darkens and cools every stratum it saturates. It shows blue
+  between the clay balls and charcoal, and its table catches the light through
+  the glass;
+- standing water is a translucent body, bluer with depth. Its meniscus climbs
+  the glass, and its surface is redrawn every frame with a faint shimmer and
+  the ripples animals make;
+- pill bugs grip the glass silhouette belly-first, are tinted when under water,
+  and lie on their backs once drowned. Rafting springtails ride the surface
+  line;
 - litter thickness tracks detritus;
 - the moss thins and browns with biomass and drought, and puts up spore
   capsules when it thrives;
@@ -370,8 +542,10 @@ Rendering is split in two:
   repainted into an offscreen canvas only when the simulation changes. The
   repaint rate adapts to what the device can afford, between 4 and 15 per
   second.
-- **Every frame** draws the fauna and the loupe over a copy of the
-  environment, restoring only the rectangles they covered last frame.
+- **Every frame** draws the fauna, the water surface and the loupe over a copy
+  of the environment, restoring only the rectangles they covered last frame.
+  A pour or syphon eases the drawn water level to its new height over about a
+  third of a second.
 
 The loupe re-draws the scene as vectors at up to 4.5×, so the magnified view
 stays sharp. Above a day per second, lighting and dew are low-passed so
@@ -381,10 +555,17 @@ time-lapse does not strobe.
 
 These are deliberate, and candidates for later phases:
 
-- Fauna populations and body mass are fixed: they eat exactly what they
-  respire, and "lethal" describes conditions rather than killing anyone.
-- Aerobic metabolism only: no fermentation or methanogenesis, and no CO₂
-  dissolved in soil water.
+- Body masses are fixed: the animals eat exactly what they respire. Lethal
+  anoxia describes conditions rather than killing anyone. A drowned pill bug
+  stops respiring, but its body is not added to the detritus.
+- Aerobic metabolism only: no fermentation or methanogenesis. Under water,
+  decomposition simply stops rather than turning anaerobic. No CO₂ or O₂
+  dissolves in the soil water or the standing water.
+- The air space is re-measured only at a pour, a syphon or a seal toggle. Dew
+  or evaporation can shift the standing water by a few millilitres in between
+  without moving any air.
+- Drowning, climbing and rafting run on the capped fauna clock, as all
+  behaviour does. The pill bugs' grip on glass is a fixed height.
 - Temperatures are prescribed by time of day; room air for venting is a
   constant 20 °C.
 - Moss holds a fixed 4:1 water:dry ratio rather than drying and rewetting.

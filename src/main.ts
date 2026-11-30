@@ -3,8 +3,10 @@
  *
  * Owns the single source of truth (the TerrariumState and its boundary
  * conditions), advances it with the fixed-step engine on the telemetry
- * sampling grid, runs the fauna, routes pointer input (loupe drags versus
- * taps on animals) and hands read-only views to the renderer and the HUD.
+ * sampling grid, applies disturbances (unsealing, pouring, syphoning), runs
+ * the fauna — feeding drownings back into the state — routes pointer input
+ * (loupe drags versus taps on animals) and hands read-only views to the
+ * renderer and the HUD.
  */
 import './styles.css';
 import { createHud } from './components/hud';
@@ -21,8 +23,10 @@ import {
   FAUNA_MAX_MINUTES_PER_SECOND,
   createFauna,
   curlIsopod,
+  drownedCount,
   isopodActivity,
   isopodAt,
+  isopodCentre,
   scatterSpringtails,
   settleFauna,
   updateFauna,
@@ -30,22 +34,36 @@ import {
 } from './render/fauna';
 import { habitatFor } from './render/habitat';
 import { createJarRenderer, type Insets, type LoupeView } from './render/jarCanvas';
-import { LIGHT_LEVELS, MINUTES_PER_DAY, MINUTES_PER_HOUR, SIM_DT_MINUTES, type LightLevelName } from './simulation/constants';
+import {
+  FIELD_CAPACITY_MM,
+  LIGHT_LEVELS,
+  MAX_STANDING_WATER_MM,
+  MINUTES_PER_DAY,
+  MINUTES_PER_HOUR,
+  POUR_INCREMENT_ML,
+  SIM_DT_MINUTES,
+  type LightLevelName,
+} from './simulation/constants';
 import {
   accumulateFluxes,
+  addedWaterMl,
   boundaryLedger,
   createInitialState,
   environmentAt,
+  equalizeHeadspace,
   ledgerDrift,
   massLedger,
   netCo2PpmPerHour,
+  pourWater,
   stepDetailed,
+  syphonWater,
   zeroFluxes,
   type MassLedger,
   type SimulationParams,
   type StepFluxes,
   type TerrariumState,
 } from './simulation/engine';
+import { hydrologyOf, splitBedWater } from './simulation/habitat';
 
 /** Wall-clock budget for simulation work in one frame; the rest is dropped. */
 const FRAME_BUDGET_MS = 8;
@@ -89,9 +107,17 @@ function boot(): void {
   let boundary: StepFluxes = zeroFluxes();
   let trend: number | null = null;
   let achievedSpeedRatio = 1;
+  /** Water poured in and syphoned out since the jar was (re)set (mL). */
+  let pouredMl = 0;
+  let syphonedMl = 0;
+  /** Set by a pour or syphon so the drawn water level eases to the new one; the simulation's own drift never is. */
+  let waterEasing = false;
   const history = new TelemetryHistory();
   history.record(state);
   let world: FaunaWorld = createFauna(state.isopodCount, state.springtailCount, habitatFor(state));
+  let drowned = 0;
+  // Debug only: run the fauna faster than the legible cap, so browser tests need not wait.
+  const faunaRate = query.has('debug') && Number(query.get('faunarate')) > 0 ? Number(query.get('faunarate')) : FAUNA_MAX_MINUTES_PER_SECOND;
 
   /**
    * Advance the jar by `minutes`, stopping on every telemetry boundary so the
@@ -106,7 +132,7 @@ function boot(): void {
       state = result.state;
       accumulateFluxes(boundary, result.fluxes);
       // The rate over the latest stretch (≤ 10 sim-minutes), not the whole jump.
-      trend = netCo2PpmPerHour(result.fluxes);
+      trend = netCo2PpmPerHour(result.fluxes, state.headspaceMl);
       ran += chunk;
       history.record(state);
       if (performance.now() - started > budgetMs) break;
@@ -129,11 +155,50 @@ function boot(): void {
     settleFauna(world, habitatFor(state));
   }
 
+  /** The water in words, for announcements. */
+  const waterNow = (): string => {
+    const water = hydrologyOf(state.soilWaterMm, state.standingWaterMm);
+    if (water.standingCm > 0) return `water now stands ${water.standingCm.toFixed(1)} cm deep over the soil`;
+    if (water.stratum === 'none') return 'the soil holds it all at field capacity';
+    return `the water table is ${(-water.levelCm).toFixed(1)} cm below the surface`;
+  };
+
+  /** Pour or syphon through the neck. Returns the volume that actually moved (mL, signed). */
+  function moveWater(volumeMl: number): number {
+    const result = volumeMl >= 0 ? pourWater(state, volumeMl) : syphonWater(state, -volumeMl);
+    const moved = addedWaterMl(result.fluxes);
+    if (moved === 0) return 0;
+    state = result.state;
+    accumulateFluxes(boundary, result.fluxes);
+    if (moved > 0) pouredMl += moved;
+    else syphonedMl -= moved;
+    waterEasing = true;
+    return moved;
+  }
+
+  // Optional flood for sharing a moment: ?pour=<mL> poured onto the jar as it opens.
+  const preflood = Number(query.get('pour'));
+  if (Number.isFinite(preflood) && preflood > 0) {
+    moveWater(preflood);
+    settleFauna(world, habitatFor(state));
+  }
+
   // ── Display smoothing (presentation only; the simulation stays exact) ──
   const firstEnv = environmentAt(state.simTimeMinutes, params);
   let shownAmbient = firstEnv.daylight * params.lightLevel;
   let shownDaylight = firstEnv.daylight;
   let shownDew = state.condensedWaterMl;
+  /** Water in the bed for display (mm), eased so a pour visibly rises rather than jumping. */
+  let shownWater = state.soilWaterMm + state.standingWaterMm;
+  /** Seconds of shimmer on the water; it only moves while the jar is playing. */
+  let waterClock = 0;
+  /** The state as drawn: the true state with the displayed water level. */
+  const displayState = (): TerrariumState => {
+    const split = splitBedWater(shownWater);
+    return split.soilWaterMm === state.soilWaterMm && split.standingWaterMm === state.standingWaterMm
+      ? state
+      : { ...state, soilWaterMm: split.soilWaterMm, standingWaterMm: split.standingWaterMm };
+  };
 
   const renderer = createJarRenderer(canvas);
   const clock = createPlaybackClock({ dtMinutes: SIM_DT_MINUTES });
@@ -178,11 +243,16 @@ function boot(): void {
         params = { ...params, sealed: true };
         sealedLedger = massLedger(state);
         boundary = zeroFluxes();
+        pouredMl = 0;
+        syphonedMl = 0;
         trend = null;
         history.clear();
         history.record(state);
         world = createFauna(state.isopodCount, state.springtailCount, habitatFor(state));
+        drowned = 0;
         shownDew = state.condensedWaterMl;
+        shownWater = state.soilWaterMm;
+        waterEasing = false;
         clock.reset();
         forceEnv = frameDirty = true;
         markDirty();
@@ -196,6 +266,10 @@ function boot(): void {
       },
       onToggleSeal() {
         params = { ...params, sealed: !(params.sealed ?? true) };
+        // With the cork moving, the air space over any standing water settles with the room.
+        const settled = equalizeHeadspace(state);
+        state = settled.state;
+        accumulateFluxes(boundary, settled.fluxes);
         forceEnv = true;
         markDirty();
         hud.announce(
@@ -203,6 +277,22 @@ function boot(): void {
             ? 'Cork back in: the jar is sealed.'
             : 'Cork out: the jar now trades air and moisture with the room.',
         );
+      },
+      onPour() {
+        const moved = moveWater(POUR_INCREMENT_ML);
+        markDirty();
+        frameDirty = true;
+        hud.announce(
+          moved > 0
+            ? `Poured ${Math.round(moved)} mL onto the moss: ${waterNow()}.`
+            : `The jar is flooded as deep as it can go (${MAX_STANDING_WATER_MM / 10} cm over the soil).`,
+        );
+      },
+      onSyphon() {
+        const moved = moveWater(-POUR_INCREMENT_ML);
+        markDirty();
+        frameDirty = true;
+        hud.announce(moved < 0 ? `Syphoned out ${Math.round(-moved)} mL: ${waterNow()}.` : 'There is no free water left to syphon.');
       },
       onToggleDrawer() {
         setDrawer(!drawerOpen);
@@ -236,10 +326,12 @@ function boot(): void {
 
   function setLoupe(active: boolean): void {
     if (active && !loupe.placed) {
-      // Start on the first pill bug, the most rewarding thing to look at.
+      // Start on the first pill bug, the most rewarding thing to look at — even up on the glass.
+      const habitat = habitatFor(displayState());
       const iso = world.isopods[0];
-      loupe.x = iso ? iso.x : 2.5;
-      loupe.y = habitatFor(state).litterTop + 0.2;
+      const centre = iso ? isopodCentre(iso, habitat) : null;
+      loupe.x = centre ? centre.x : 2.5;
+      loupe.y = centre ? centre.y : habitat.litterTop + 0.2;
       loupe.placed = true;
     }
     loupe.active = active;
@@ -306,12 +398,15 @@ function boot(): void {
       return;
     }
 
-    const habitat = habitatFor(state);
+    const habitat = habitatFor(displayState());
     const scale = renderer.layout.scale;
     const cm = renderer.toJarCm(point.x, point.y);
     const iso = isopodAt(world, cm.x, cm.y, TOUCH_RADIUS_PX / scale, habitat);
     if (iso) {
       if (curlIsopod(world, iso, state.healthStatus)) hud.announce('The pill bug rolled itself into a ball.');
+      else if (iso.mode === 'drowned') hud.announce('This pill bug has drowned.');
+      else if (iso.wall !== 0) hud.announce('The pill bug clamps itself tighter to the glass.');
+      else if (iso.submerged > 0) hud.announce('The pill bug is struggling under the water.');
       frameDirty = true;
       return;
     }
@@ -399,6 +494,7 @@ function boot(): void {
         loupe: () => ({ ...loupe }),
         sealed: () => params.sealed ?? true,
         history,
+        boundary: () => ({ ...boundary }),
       }),
     });
   }
@@ -435,26 +531,50 @@ function boot(): void {
     shownAmbient = smoothToward(shownAmbient, targetAmbient, elapsed, tau);
     shownDaylight = smoothToward(shownDaylight, env.daylight, elapsed, tau);
     shownDew = smoothToward(shownDew, state.condensedWaterMl, elapsed, tau);
+    // A pour rises (and a syphon falls) over a third of a second, whatever the playback speed.
+    // The simulation's own drift (evaporation, dew) is shown as it happens, never eased.
+    const bedWater = state.soilWaterMm + state.standingWaterMm;
+    const waterMoving = waterEasing;
+    if (waterEasing && !reducedMotion) {
+      shownWater = smoothToward(shownWater, bedWater, elapsed, 0.12);
+      if (Math.abs(shownWater - bedWater) < 0.05) waterEasing = false;
+    } else {
+      waterEasing = false;
+    }
+    if (!waterEasing) shownWater = bedWater;
     const settling =
       Math.abs(shownAmbient - targetAmbient) > 1e-3 ||
       Math.abs(shownDaylight - env.daylight) > 1e-3 ||
       Math.abs(shownDew - state.condensedWaterMl) > 1e-3;
+    if (playing && !reducedMotion) waterClock += elapsed;
+    const drawn = displayState();
 
     // Fauna live on the simulation clock, capped so they stay legible in time-lapse.
-    const habitat = habitatFor(state);
-    const faunaMinutes = playing ? elapsed * Math.min(speed.simMinutesPerSecond, FAUNA_MAX_MINUTES_PER_SECOND) : 0;
+    const habitat = habitatFor(drawn);
+    const faunaMinutes = playing ? elapsed * Math.min(speed.simMinutesPerSecond, faunaRate) : 0;
     const hopping = world.springtails.some((st) => st.hop !== null);
-    if (faunaMinutes > 0 || hopping) {
+    if (faunaMinutes > 0 || hopping || waterMoving || world.ripples.length > 0) {
       settleFauna(world, habitat);
       updateFauna(world, { habitat, light: shownAmbient, health: state.healthStatus }, faunaMinutes, elapsed);
       frameDirty = true;
     }
+    // A drowning is for good: the engine stops counting that pill bug's breath.
+    const nowDrowned = drownedCount(world);
+    if (nowDrowned !== drowned) {
+      const more = nowDrowned - drowned;
+      drowned = nowDrowned;
+      state = { ...state, isopodCount: Math.max(0, world.isopods.length - drowned) };
+      forceEnv = true;
+      markDirty();
+      hud.announce(more === 1 ? 'A pill bug has drowned.' : `${more} pill bugs have drowned.`);
+    }
 
-    // The scene repaints at a pace the device can afford; the fauna every frame.
+    // The scene repaints at a pace the device can afford; the fauna every frame; a moving water level every frame.
     const sealed = params.sealed ?? true;
+    if (waterMoving) forceEnv = true;
     if ((envDirty || settling || forceEnv) && (forceEnv || now - lastEnvAt >= envInterval)) {
       const started = performance.now();
-      const view = { state, ambient: shownAmbient, daylight: shownDaylight, dewMl: shownDew, sealed };
+      const view = { state: drawn, ambient: shownAmbient, daylight: shownDaylight, dewMl: shownDew, sealed };
       renderer.renderEnvironment(view);
       envInterval = clamp((performance.now() - started) * 4, 66, 250);
       lastEnvAt = now;
@@ -463,6 +583,7 @@ function boot(): void {
       const description = renderer.describe(
         { state, ambient: targetAmbient, daylight: env.daylight, dewMl: state.condensedWaterMl, sealed },
         playing && isopodActivity(targetAmbient) > 0.5,
+        world,
       );
       if (description !== lastDescription) {
         lastDescription = description;
@@ -470,7 +591,7 @@ function boot(): void {
       }
     }
     if (frameDirty) {
-      renderer.renderFrame({ world, health: state.healthStatus }, loupe.active ? loupeView() : null);
+      renderer.renderFrame({ world, health: state.healthStatus, time: waterClock }, loupe.active ? loupeView() : null);
       frameDirty = false;
     }
 
@@ -488,6 +609,13 @@ function boot(): void {
         achievedSpeedRatio,
         lightName,
         sealed,
+        drowned,
+        pouredMl,
+        syphonedMl,
+        // Half a millilitre is the smallest amount worth a button press either way.
+        canPour: state.standingWaterMm < MAX_STANDING_WATER_MM - 0.07,
+        canSyphon: state.soilWaterMm + state.standingWaterMm > FIELD_CAPACITY_MM + 0.07,
+        canopyTopCm: habitat.canopyTop,
       });
       hud.updateTrends(state, trend);
       hudDirty = false;

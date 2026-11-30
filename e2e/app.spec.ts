@@ -1,6 +1,6 @@
 /**
- * End-to-end checks for the Phase 2 interface: immersion, the telemetry drawer,
- * touch interactions with the fauna, the loupe, sparklines, unsealing and
+ * End-to-end checks for the interface: immersion, the telemetry drawer, touch
+ * interactions with the fauna, the loupe, sparklines, unsealing, flooding and
  * frame rate. A read-only debug handle (window.__latimer, present only with
  * ?debug) exposes animal positions so taps can be aimed at real targets.
  */
@@ -52,9 +52,17 @@ function jarPoint(page: Page, x: number, y: number): Promise<Point> {
 }
 
 type Debug = {
-  state(): { co2Ppm: number; simTimeMinutes: number; healthStatus: string };
+  state(): {
+    co2Ppm: number;
+    simTimeMinutes: number;
+    healthStatus: string;
+    soilWaterMm: number;
+    standingWaterMm: number;
+    headspaceMl: number;
+    isopodCount: number;
+  };
   world(): {
-    isopods: Array<{ x: number; mode: string; curl: number }>;
+    isopods: Array<{ x: number; y: number; mode: string; curl: number; wall: number }>;
     springtails: Array<{ x: number; y: number; zone: string; hop: object | null }>;
   };
   loupe(): { active: boolean; x: number; y: number };
@@ -217,7 +225,8 @@ test.describe('telemetry', () => {
   test('draws 24 h and 7 d sparklines from the history', async ({ page }) => {
     await open(page, 'paused&drawer&at=15000');
     const labels = await page.locator('.trend-chart').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label') ?? ''));
-    expect(labels).toHaveLength(4);
+    expect(labels).toHaveLength(5);
+    expect(labels[4]).toMatch(/Water table over the last 24 hours/);
     expect(labels[0]).toMatch(/CO₂ over the last 24 hours: from [\d,]+ to [\d,]+ ppm/);
     await page.locator('label[for="trend-window-7d"]').click();
     const week = await page.locator('.trend-chart').first().getAttribute('aria-label');
@@ -253,11 +262,98 @@ test.describe('unsealing', () => {
   });
 });
 
+test.describe('flooding', () => {
+  const debug = (page: Page): Promise<{ soil: number; standing: number; headspace: number; isopods: number }> =>
+    page.evaluate(() => {
+      const s = (window as unknown as { __latimer: Debug }).__latimer.state();
+      return { soil: s.soilWaterMm, standing: s.standingWaterMm, headspace: s.headspaceMl, isopods: s.isopodCount };
+    });
+  const drifts = async (page: Page): Promise<number[]> =>
+    (await page.locator('.log-group:last-of-type .readout-note').allTextContents()).map(parseDrift);
+
+  test('pours fill the drainage, then the soil, then stand on it; syphoning drains it; the budget balances', async ({ page }) => {
+    await open(page, 'paused&drawer');
+    const pour = page.locator('#pour-water');
+    const syphon = page.locator('#syphon-water');
+    const start = await debug(page);
+    expect(start.standing).toBe(0);
+
+    await pour.click();
+    const one = await debug(page);
+    expect(one.soil - start.soil).toBeCloseTo(50 / 7.0882, 3); // 50 mL over the 70.9 cm² bore
+    expect(one.standing).toBe(0);
+    await expect(page.locator('#flood-chip')).toBeHidden();
+
+    for (let i = 0; i < 5; i++) await pour.click(); // 300 mL in all
+    const flooded = await debug(page);
+    expect(flooded.soil).toBe(50);
+    expect(flooded.standing).toBeGreaterThan(20);
+    expect(flooded.headspace).toBeCloseTo(1500 - flooded.standing * 7.0882, 2); // the water took the air's room
+    await expect(page.locator('#flood-chip')).toBeVisible();
+    await page.waitForTimeout(500); // the water eases up; the springtails are lifted onto it
+    const rafting = await page.evaluate(
+      () => (window as unknown as { __latimer: Debug }).__latimer.world().springtails.filter((st) => st.zone === 'water').length,
+    );
+    expect(rafting).toBe(24); // all but the six on the glass
+    for (const drift of await drifts(page)) expect(Math.abs(drift)).toBeLessThan(1e-11);
+    await expect(page.locator('.ledger-exchange')).toContainText('Poured in 300 mL');
+
+    for (let i = 0; i < 20 && !(await syphon.isDisabled()); i++) await syphon.click();
+    const drained = await debug(page);
+    expect(drained.standing).toBe(0);
+    expect(drained.soil).toBeCloseTo(25, 1); // back to field capacity: capillary water stays
+    expect(drained.headspace).toBe(1500);
+    await expect(page.locator('#flood-chip')).toBeHidden();
+    await expect(syphon).toBeDisabled();
+    for (const drift of await drifts(page)) expect(Math.abs(drift)).toBeLessThan(1e-11);
+  });
+
+  test('pill bugs climb the glass above a flood, and drown in one too deep to escape', async ({ page }) => {
+    // faunarate (debug only) runs the animals 20× faster, so half an hour of fauna time takes 1.5 s.
+    await open(page, 'at=4860&pour=260&speed=10m&faunarate=20');
+    await page.waitForTimeout(2500);
+    const climbed = await page.evaluate(() => (window as unknown as { __latimer: Debug }).__latimer.world().isopods);
+    for (const iso of climbed) {
+      expect(iso.wall).not.toBe(0);
+      expect(['climbing', 'clinging']).toContain(iso.mode);
+    }
+    expect((await debug(page)).isopods).toBe(2);
+
+    // A deluge: water deeper than a pill bug can grip the glass.
+    await page.locator('#drawer-toggle').click();
+    for (let i = 0; i < 6; i++) await page.locator('#pour-water').click();
+    await page.waitForTimeout(3500);
+    const after = await page.evaluate(() => (window as unknown as { __latimer: Debug }).__latimer.world().isopods.map((i) => i.mode));
+    expect(after).toEqual(['drowned', 'drowned']);
+    expect((await debug(page)).isopods).toBe(0); // the engine no longer counts their breath
+    await expect(page.locator('.health-detail')).toContainText('2 pill bugs have drowned');
+  });
+
+  test('springtails raft on the water and spring off its surface when tapped', async ({ page }) => {
+    await open(page, 'paused&pour=260');
+    const level = (await debug(page)).standing / 10;
+    const target = await page.evaluate(() => {
+      const world = (window as unknown as { __latimer: Debug }).__latimer.world();
+      return world.springtails.filter((s) => s.zone === 'water').sort((a, b) => Math.abs(a.x - 4.75) - Math.abs(b.x - 4.75))[0]!;
+    });
+    expect(target.y).toBeCloseTo(level, 9);
+    await tap(page, await jarPoint(page, target.x, target.y));
+    const hopping = await page.evaluate(
+      () => (window as unknown as { __latimer: Debug }).__latimer.world().springtails.filter((s) => s.hop !== null).length,
+    );
+    expect(hopping).toBeGreaterThan(0);
+    await page.waitForTimeout(700);
+    const landed = await page.evaluate(() =>
+      (window as unknown as { __latimer: Debug }).__latimer.world().springtails.filter((s) => s.zone === 'water'),
+    );
+    expect(landed.every((s) => s.hop === null)).toBe(true);
+    for (const s of landed) expect(s.y).toBeCloseTo(level, 9); // back on the film, not through it
+  });
+});
+
 test.describe('performance', () => {
-  test('keeps at least 30 frames a second with the fauna moving', async ({ page }) => {
-    await open(page, 'speed=1h');
-    await page.waitForTimeout(800);
-    const fps = await page.evaluate(
+  const fps = (page: Page): Promise<number> =>
+    page.evaluate(
       () =>
         new Promise<number>((resolve) => {
           let frames = 0;
@@ -270,7 +366,17 @@ test.describe('performance', () => {
           requestAnimationFrame(tick);
         }),
     );
-    expect(fps).toBeGreaterThanOrEqual(30);
+
+  test('keeps at least 30 frames a second with the fauna moving', async ({ page }) => {
+    await open(page, 'speed=1h');
+    await page.waitForTimeout(800);
+    expect(await fps(page)).toBeGreaterThanOrEqual(30);
+  });
+
+  test('keeps at least 30 frames a second in a flood, with rafts, climbers and ripples', async ({ page }) => {
+    await open(page, 'at=4860&pour=260&speed=10m');
+    await page.waitForTimeout(800);
+    expect(await fps(page)).toBeGreaterThanOrEqual(30);
   });
 });
 

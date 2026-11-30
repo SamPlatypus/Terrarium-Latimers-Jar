@@ -4,19 +4,36 @@
  * Lightweight 2D kinematic agents living on the cutaway plane: pill bugs
  * (Armadillidium vulgare) crawling along the litter, and springtails (Folsomia
  * candida) wandering over moss, litter, soil pores and glass. Each agent is a
- * point with bounds (no pairwise collision) driven by a handful of behavioural
- * rules and a seeded random generator, so a world is reproducible.
+ * point with bounds driven by a handful of behavioural rules and a seeded
+ * random generator, so a world is reproducible. The only interactions between
+ * agents are cheap: two pill bugs turn back rather than pass through each
+ * other, and rafting springtails gather along the water line.
+ *
+ * Flooding. Pill bugs breathe air through pleopodal lungs and cannot breathe
+ * under water. When the water table rises to within FLOOD_ALERT_DEPTH_CM of
+ * the surface they abandon the litter: they scramble up over the moss mounds
+ * towards the nearer wall and climb the glass, clinging a little above the
+ * water line. Smooth wet glass gives them purchase only so high
+ * (ISOPOD_GLASS_REACH_CM); a pill bug kept under water for
+ * ISOPOD_DROWNING_MINUTES drowns, irreversibly, and sinks to the litter on its
+ * back. Springtails have a strongly hydrophobic cuticle and do not drown:
+ * caught by the water they float on the meniscus, drift with slow surface
+ * currents and gather into rafts (hydrophobic bodies dimple the surface and
+ * attract one another — the "Cheerios effect" — while the meniscus climbing
+ * the hydrophilic glass pushes them off the walls). They can still spring off
+ * the surface film. Ripples spread from wherever an animal breaks the surface.
  *
  * Time. Behaviour runs on "fauna minutes": the simulation clock, capped at
  * FAUNA_MAX_MINUTES_PER_SECOND so a pill bug still crawls at a legible pace
- * during a month-per-second time-lapse. Springtail hops are ballistic and play
- * out in real seconds, so a tap gets a reaction even while time is paused.
+ * during a month-per-second time-lapse. Springtail hops and ripples are
+ * ballistic and play out in real seconds, so a tap gets a reaction even while
+ * time is paused.
  *
  * Coordinates are centimetres (see habitat.ts): x from the inner left wall,
  * y up from the soil surface.
  */
 import type { HealthStatus } from '../simulation/engine';
-import type { Habitat } from './habitat';
+import { mossSurfaceAt, type Habitat } from './habitat';
 
 /** Fauna never live faster than one simulated minute per real second. */
 export const FAUNA_MAX_MINUTES_PER_SECOND = 1;
@@ -39,13 +56,46 @@ export const HOP_MAX_BODY_LENGTHS = 6;
 /** Springtails react to a crawling pill bug closer than this (cm). */
 export const ISOPOD_ALARM_RADIUS_CM = 0.9;
 
-export type IsopodMode = 'resting' | 'walking' | 'curled' | 'uncurling';
+/** Pill bugs abandon the litter once the water table is within this of the surface (cm)… */
+export const FLOOD_ALERT_DEPTH_CM = 0.8;
+/** …and climb back down once it has drained this far below the surface again. */
+export const FLOOD_ALL_CLEAR_DEPTH_CM = 1.5;
+/** A pill bug kept under water this long (fauna minutes) drowns. */
+export const ISOPOD_DROWNING_MINUTES = 30;
+/** The highest a pill bug can cling to smooth, wet glass: body centre ≈ 3 body lengths above the litter (cm). */
+export const ISOPOD_GLASS_REACH_CM = 4.2;
+/** Clinging pill bugs hold their body centre this far above the water line (cm). */
+export const ISOPOD_CLEARANCE_CM = 0.9;
+/** Under water a pill bug only struggles along at this fraction of its pace… */
+export const ISOPOD_SWIM_FACTOR = 0.35;
+/** …and it climbs glass and moss at this fraction. */
+export const ISOPOD_CLIMB_FACTOR = 0.6;
+/** Rafting springtails stay this far from the glass, where the meniscus curves up (cm). */
+export const MENISCUS_CLEARANCE_CM = 0.35;
+/** Ripples fade out after this many real seconds. */
+export const RIPPLE_LIFETIME_S = 2.4;
+
+export type IsopodMode =
+  | 'resting'
+  | 'walking'
+  | 'curled'
+  | 'uncurling'
+  | 'fleeing'
+  | 'climbing'
+  | 'clinging'
+  | 'descending'
+  | 'drowned';
 
 export interface Isopod {
   readonly id: number;
-  /** Body centre (cm from the inner left wall). */
+  /** Body centre on the litter (cm from the inner left wall); on the glass, the wall itself (0 or the jar width). */
   x: number;
+  /** On the litter or moss: height of its feet (cm). On the glass: height of its body centre. */
+  y: number;
+  /** Heading: on the ground +1 is to the right; on the glass +1 is head up. */
   facing: 1 | -1;
+  /** The glass wall it clings to (−1 left, +1 right), or 0 on the ground. */
+  wall: -1 | 0 | 1;
   mode: IsopodMode;
   /** Fauna minutes left in the current mode. */
   timer: number;
@@ -55,9 +105,12 @@ export interface Isopod {
   readonly speed: number;
   /** Distance walked (cm), which drives the leg cycle. */
   gait: number;
+  /** Fauna minutes its body has been under water without a break. */
+  submerged: number;
 }
 
-export type SpringtailZone = 'surface' | 'soil' | 'glass';
+export type SpringtailHome = 'surface' | 'soil' | 'glass';
+export type SpringtailZone = SpringtailHome | 'water';
 
 export interface Hop {
   readonly x0: number;
@@ -77,7 +130,10 @@ export interface Hop {
 
 export interface Springtail {
   readonly id: number;
-  readonly zone: SpringtailZone;
+  /** Where it lives in a jar that is not flooded. */
+  readonly home: SpringtailHome;
+  /** Where it is now: its home, or rafting on the water. */
+  zone: SpringtailZone;
   /** For glass dwellers, which wall they cling to. */
   readonly side: -1 | 1;
   x: number;
@@ -91,12 +147,26 @@ export interface Springtail {
   hop: Hop | null;
   /** Wandering speed (cm per fauna minute). */
   readonly speed: number;
+  /** Drift along the water surface while rafting (cm per fauna minute). */
+  drift: number;
+}
+
+/** A disturbance spreading over the water surface. */
+export interface Ripple {
+  readonly x: number;
+  /** Real seconds since it started. */
+  age: number;
+  /** 0–1. */
+  readonly strength: number;
 }
 
 export interface FaunaWorld {
   readonly isopods: Isopod[];
   readonly springtails: Springtail[];
+  readonly ripples: Ripple[];
   readonly random: () => number;
+  /** Fauna minutes lived so far (drives the surface currents). */
+  minutes: number;
 }
 
 export interface FaunaEnvironment {
@@ -106,7 +176,7 @@ export interface FaunaEnvironment {
   readonly health: HealthStatus;
 }
 
-interface Bounds {
+export interface Bounds {
   readonly x0: number;
   readonly x1: number;
   readonly y0: number;
@@ -131,6 +201,8 @@ const smooth = (edge0: number, edge1: number, x: number): number => {
   const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
   return t * t * (3 - 2 * t);
 };
+const approach = (value: number, target: number, step: number): number =>
+  value < target ? Math.min(target, value + step) : Math.max(target, value - step);
 
 /** Mirror a coordinate back inside [lo, hi]. */
 function reflect(v: number, lo: number, hi: number): number {
@@ -151,17 +223,51 @@ export function isopodBounds(h: Habitat): Bounds {
   return { x0: margin, x1: h.width - margin, y0: y, y1: y };
 }
 
+/** Centre of a pill bug's body (cm), wherever it is. */
+export function isopodCentre(iso: Isopod, h: Habitat): { x: number; y: number } {
+  if (iso.wall === 0) return { x: iso.x, y: iso.y + ISOPOD_HEIGHT_CM / 2 };
+  return { x: iso.wall < 0 ? ISOPOD_HEIGHT_CM / 2 : h.width - ISOPOD_HEIGHT_CM / 2, y: iso.y };
+}
+
+/** Whether a pill bug's body is under the water. */
+export function isopodUnderwater(iso: Isopod, h: Habitat): boolean {
+  return h.waterLevel > isopodCentre(iso, h).y;
+}
+
+/** Whether a pill bug is close enough to the surface of standing water to stir it. */
+function breaksSurface(iso: Isopod, h: Habitat): boolean {
+  return h.flooded && Math.abs(h.waterLevel - isopodCentre(iso, h).y) < 0.45;
+}
+
 export function springtailBounds(zone: SpringtailZone, side: -1 | 1, h: Habitat): Bounds {
   switch (zone) {
-    case 'surface':
-      return { x0: 0.25, x1: h.width - 0.25, y0: h.litterTop - 0.05, y1: Math.max(h.litterTop + 0.05, h.mossTop) };
-    case 'soil':
-      return { x0: 0.3, x1: h.width - 0.3, y0: -1.5, y1: -0.2 };
-    case 'glass':
+    case 'surface': {
+      const y0 = h.litterTop - 0.05;
+      const y1 = Math.max(h.litterTop + 0.05, h.mossTop);
+      // Standing water claims the lower part; what is left is the moss above it.
+      const dry = h.flooded ? Math.max(y0, h.waterLevel + 0.04) : y0;
+      return { x0: 0.25, x1: h.width - 0.25, y0: dry, y1: Math.max(dry, y1) };
+    }
+    case 'soil': {
+      // Only the pores above the water table hold air.
+      const y0 = Math.min(Math.max(-1.5, h.waterLevel + 0.1), -0.2);
+      return { x0: 0.3, x1: h.width - 0.3, y0, y1: -0.2 };
+    }
+    case 'glass': {
+      // Glass dwellers keep ahead of a rising flood.
+      const lift = Math.max(0, h.waterLevel - h.mossTop);
       return side < 0
-        ? { x0: 0.05, x1: 0.6, y0: h.mossTop + 0.25, y1: h.mossTop + 3 }
-        : { x0: h.width - 0.6, x1: h.width - 0.05, y0: h.mossTop + 0.25, y1: h.mossTop + 3 };
+        ? { x0: 0.05, x1: 0.6, y0: h.mossTop + 0.25 + lift, y1: h.mossTop + 3 + lift }
+        : { x0: h.width - 0.6, x1: h.width - 0.05, y0: h.mossTop + 0.25 + lift, y1: h.mossTop + 3 + lift };
+    }
+    case 'water':
+      return { x0: MENISCUS_CLEARANCE_CM, x1: h.width - MENISCUS_CLEARANCE_CM, y0: h.waterLevel, y1: h.waterLevel };
   }
+}
+
+function addRipple(world: FaunaWorld, x: number, strength: number): void {
+  if (world.ripples.length >= 24) world.ripples.shift();
+  world.ripples.push({ x, age: 0, strength });
 }
 
 // ─── Construction ────────────────────────────────────────────────────────────
@@ -176,18 +282,21 @@ export function createFauna(isopodCount: number, springtailCount: number, habita
     isopods.push({
       id: i,
       x: clamp(home[i] ?? isoBounds.x0 + random() * (isoBounds.x1 - isoBounds.x0), isoBounds.x0, isoBounds.x1),
+      y: habitat.litterTop,
       facing: i % 2 === 0 ? 1 : -1,
+      wall: 0,
       mode: 'resting',
       timer: 0.5 + random() * 3,
       curl: 0,
       speed: 0.45 + random() * 0.2,
       gait: random() * 10,
+      submerged: 0,
     });
   }
 
   const springtails: Springtail[] = [];
   for (let i = 0; i < springtailCount; i++) {
-    const zone: SpringtailZone = i < 17 ? 'surface' : i < 24 ? 'soil' : 'glass';
+    const zone: SpringtailHome = i < 17 ? 'surface' : i < 24 ? 'soil' : 'glass';
     const side: -1 | 1 = i % 2 === 0 ? -1 : 1;
     const b = springtailBounds(zone, side, habitat);
     // A few start beside the first pill bug, where the loupe first looks.
@@ -196,6 +305,7 @@ export function createFauna(isopodCount: number, springtailCount: number, habita
     const heading = zone === 'glass' ? (random() < 0.5 ? Math.PI / 2 : -Math.PI / 2) : random() * Math.PI * 2;
     springtails.push({
       id: i,
+      home: zone,
       zone,
       side,
       x,
@@ -205,9 +315,13 @@ export function createFauna(isopodCount: number, springtailCount: number, habita
       pause: random() * 1.5,
       hop: null,
       speed: zone === 'soil' ? 0.25 + random() * 0.15 : zone === 'glass' ? 0.45 + random() * 0.3 : 0.8 + random() * 0.8,
+      drift: 0,
     });
   }
-  return { isopods, springtails, random };
+  const world: FaunaWorld = { isopods, springtails, ripples: [], random, minutes: 0 };
+  // Anyone already caught by water starts where it would be.
+  for (const st of springtails) resolveZone(st, habitat);
+  return world;
 }
 
 // ─── Interaction ─────────────────────────────────────────────────────────────
@@ -217,10 +331,11 @@ export function isopodAt(world: FaunaWorld, x: number, y: number, radius: number
   let best: Isopod | null = null;
   let bestScore = 1;
   for (const iso of world.isopods) {
-    const cy = habitat.litterTop + ISOPOD_HEIGHT_CM / 2;
-    const a = ISOPOD_LENGTH_CM / 2 + radius;
-    const b = ISOPOD_HEIGHT_CM / 2 + radius;
-    const score = ((x - iso.x) / a) ** 2 + ((y - cy) / b) ** 2;
+    const c = isopodCentre(iso, habitat);
+    // On the glass the body stands upright.
+    const a = (iso.wall === 0 ? ISOPOD_LENGTH_CM : ISOPOD_HEIGHT_CM) / 2 + radius;
+    const b = (iso.wall === 0 ? ISOPOD_HEIGHT_CM : ISOPOD_LENGTH_CM) / 2 + radius;
+    const score = ((x - c.x) / a) ** 2 + ((y - c.y) / b) ** 2;
     if (score <= bestScore) {
       best = iso;
       bestScore = score;
@@ -229,9 +344,12 @@ export function isopodAt(world: FaunaWorld, x: number, y: number, radius: number
   return best;
 }
 
-/** Tapping a pill bug makes it roll into a sphere for 5–10 fauna minutes. */
+/**
+ * Tapping a pill bug makes it roll into a sphere for 5–10 fauna minutes — but
+ * not while it clings to the glass, struggles under water, or has drowned.
+ */
 export function curlIsopod(world: FaunaWorld, iso: Isopod, health: HealthStatus): boolean {
-  if (health !== 'optimal') return false;
+  if (health !== 'optimal' || iso.wall !== 0 || iso.mode === 'drowned' || iso.submerged > 0) return false;
   iso.mode = 'curled';
   iso.curl = 1;
   iso.timer =
@@ -264,7 +382,8 @@ function startHop(world: FaunaWorld, st: Springtail, fromX: number, fromY: numbe
   const b = springtailBounds(st.zone, st.side, habitat);
   const length = (HOP_MIN_BODY_LENGTHS + r() * (HOP_MAX_BODY_LENGTHS - HOP_MIN_BODY_LENGTHS)) * SPRINGTAIL_LENGTH_CM;
   const away = Math.atan2(st.y - fromY, st.x - fromX + (st.x === fromX ? 1e-6 : 0));
-  const direction = away + (r() - 0.5) * 1.2;
+  // Off the water the furcula can only fling it up and along the surface film.
+  const direction = st.zone === 'water' ? (Math.cos(away) >= 0 ? 0 : Math.PI) + (r() - 0.5) * 0.6 : away + (r() - 0.5) * 1.2;
   st.hop = {
     x0: st.x,
     y0: st.y,
@@ -276,19 +395,29 @@ function startHop(world: FaunaWorld, st: Springtail, fromX: number, fromY: numbe
     elapsed: 0,
     spin: (r() < 0.5 ? -1 : 1) * (10 + 8 * r()),
   };
+  st.drift = 0;
+  if (st.zone === 'water') addRipple(world, st.x, 0.6);
 }
 
 // ─── Behaviour ───────────────────────────────────────────────────────────────
 
 /**
  * Advance the community: `minutes` of fauna time for behaviour, `realSeconds`
- * for hops already in the air. Pass minutes = 0 while the simulation is paused.
+ * for hops already in the air and ripples on the water. Pass minutes = 0
+ * while the simulation is paused.
  */
 export function updateFauna(world: FaunaWorld, env: FaunaEnvironment, minutes: number, realSeconds: number): void {
-  for (const st of world.springtails) if (st.hop) advanceHop(world, st, Math.max(0, realSeconds));
+  const seconds = Math.max(0, realSeconds);
+  for (let i = world.ripples.length - 1; i >= 0; i--) {
+    const ripple = world.ripples[i]!;
+    ripple.age += seconds;
+    if (ripple.age > RIPPLE_LIFETIME_S) world.ripples.splice(i, 1);
+  }
+  for (const st of world.springtails) if (st.hop) advanceHop(world, st, seconds, env.habitat);
   let remaining = Math.max(0, minutes);
   while (remaining > 1e-9) {
     const dt = Math.min(0.1, remaining);
+    world.minutes += dt;
     for (const iso of world.isopods) behaveIsopod(world, iso, env, dt);
     separateIsopods(world, env.habitat);
     for (const st of world.springtails) behaveSpringtail(world, st, env, dt);
@@ -296,7 +425,7 @@ export function updateFauna(world: FaunaWorld, env: FaunaEnvironment, minutes: n
   }
 }
 
-function advanceHop(world: FaunaWorld, st: Springtail, seconds: number): void {
+function advanceHop(world: FaunaWorld, st: Springtail, seconds: number, habitat: Habitat): void {
   const hop = st.hop!;
   hop.elapsed += seconds;
   const t = Math.min(1, hop.elapsed / hop.duration);
@@ -307,6 +436,11 @@ function advanceHop(world: FaunaWorld, st: Springtail, seconds: number): void {
     st.hop = null;
     st.pause = 0.3 + 0.7 * world.random();
     st.heading = world.random() * Math.PI * 2;
+    if (st.zone === 'water') {
+      st.y = habitat.waterLevel; // back onto the surface film, wherever it now is
+      st.angle = st.heading;
+      addRipple(world, st.x, 1);
+    }
   }
 }
 
@@ -320,16 +454,56 @@ function nearWall(x: number, b: Bounds, reach: number): boolean {
   return x - b.x0 < reach || b.x1 - x < reach;
 }
 
+/** Fall off the glass back onto the litter at the foot of the wall. */
+function dropToLitter(iso: Isopod, h: Habitat): void {
+  if (iso.wall === 0) return;
+  const b = isopodBounds(h);
+  iso.x = iso.wall < 0 ? b.x0 : b.x1;
+  iso.facing = iso.wall < 0 ? 1 : -1;
+  iso.wall = 0;
+  iso.y = h.litterTop;
+}
+
+function drown(world: FaunaWorld, iso: Isopod, h: Habitat): void {
+  const centre = isopodCentre(iso, h);
+  dropToLitter(iso, h);
+  // A drowned body lets go and sinks from wherever it was.
+  iso.y = Math.max(h.litterTop, centre.y - ISOPOD_HEIGHT_CM / 2);
+  iso.mode = 'drowned';
+  iso.curl = 0;
+  iso.timer = 0;
+  addRipple(world, iso.x, 0.5);
+}
+
 function behaveIsopod(world: FaunaWorld, iso: Isopod, env: FaunaEnvironment, dt: number): void {
-  const r = world.random;
-  if (env.health === 'lethal_anoxia') {
-    // Motionless, drawn on its back.
-    iso.mode = 'resting';
-    iso.curl = 0;
-    iso.timer = 1;
+  const h = env.habitat;
+  if (iso.mode === 'drowned') {
+    // Sinks slowly and comes to rest on its back on the litter.
+    iso.y = approach(iso.y, h.litterTop, 1.5 * dt);
     return;
   }
-  if (env.health === 'hypoxic_torpor') {
+
+  // The drowning clock runs whatever else is happening, and resets at the first breath.
+  if (isopodUnderwater(iso, h)) {
+    iso.submerged += dt;
+    if (iso.submerged >= ISOPOD_DROWNING_MINUTES) {
+      drown(world, iso, h);
+      return;
+    }
+  } else {
+    iso.submerged = 0;
+  }
+
+  if (env.health !== 'optimal') {
+    // Torpid or anoxic animals lose their grip on the glass.
+    dropToLitter(iso, h);
+    if (env.health === 'lethal_anoxia') {
+      // Motionless, drawn on its back.
+      iso.mode = 'resting';
+      iso.curl = 0;
+      iso.timer = 1;
+      return;
+    }
     // Rolled up and still until the air improves.
     iso.mode = 'curled';
     iso.curl = Math.min(1, iso.curl + dt / 0.3);
@@ -337,8 +511,22 @@ function behaveIsopod(world: FaunaWorld, iso: Isopod, env: FaunaEnvironment, dt:
     return;
   }
 
+  if (iso.wall !== 0) {
+    behaveOnGlass(world, iso, env, dt);
+    return;
+  }
+
+  const alarmed = h.waterLevel > -FLOOD_ALERT_DEPTH_CM;
   const activity = isopodActivity(env.light);
-  const b = isopodBounds(env.habitat);
+  const b = isopodBounds(h);
+  if (alarmed && (iso.mode === 'resting' || iso.mode === 'walking')) {
+    // Abandon the wet litter for the nearer wall.
+    iso.mode = 'fleeing';
+    iso.facing = iso.x - b.x0 <= b.x1 - iso.x ? -1 : 1;
+  }
+  if (iso.mode !== 'fleeing') iso.y = approach(iso.y, h.litterTop, iso.speed * ISOPOD_CLIMB_FACTOR * dt);
+
+  const r = world.random;
   switch (iso.mode) {
     case 'curled':
       iso.curl = 1;
@@ -352,6 +540,9 @@ function behaveIsopod(world: FaunaWorld, iso: Isopod, env: FaunaEnvironment, dt:
         iso.mode = 'resting';
         iso.timer = 1 + 2 * r();
       }
+      return;
+    case 'fleeing':
+      flee(world, iso, h, dt, alarmed);
       return;
     case 'resting':
       iso.timer -= dt;
@@ -369,7 +560,7 @@ function behaveIsopod(world: FaunaWorld, iso: Isopod, env: FaunaEnvironment, dt:
       return;
     case 'walking': {
       // As the light comes up, head for the shelter of the glass corner.
-      if (activity < 0.45 && r() < 0.6 * dt) iso.facing = iso.x < env.habitat.width / 2 ? -1 : 1;
+      if (activity < 0.45 && r() < 0.6 * dt) iso.facing = iso.x < h.width / 2 ? -1 : 1;
       else if (r() < 0.05 * dt) iso.facing = iso.facing === 1 ? -1 : 1;
       const step = iso.speed * (0.85 + 0.3 * activity) * dt;
       iso.x += iso.facing * step;
@@ -397,10 +588,91 @@ function behaveIsopod(world: FaunaWorld, iso: Isopod, env: FaunaEnvironment, dt:
       }
       return;
     }
+    default:
+      // Glass modes cannot reach here (wall === 0); treat as resting.
+      iso.mode = 'resting';
+      return;
   }
 }
 
-/** Two pill bugs that meet turn back rather than pass through each other. */
+/** Scramble towards the wall over the tops of the moss mounds, and start up the glass. */
+function flee(world: FaunaWorld, iso: Isopod, h: Habitat, dt: number, alarmed: boolean): void {
+  const b = isopodBounds(h);
+  if (!alarmed && h.waterLevel < -FLOOD_ALL_CLEAR_DEPTH_CM) {
+    iso.mode = 'resting';
+    iso.timer = restFor(world, 0, nearWall(iso.x, b, 0.8));
+    return;
+  }
+  const underwater = isopodUnderwater(iso, h);
+  const step = iso.speed * 1.2 * (underwater ? ISOPOD_SWIM_FACTOR : 1) * dt;
+  iso.x = clamp(iso.x + iso.facing * step, b.x0, b.x1);
+  iso.gait += step;
+  // Up out of the wet litter onto whatever moss stands highest here.
+  const ground = Math.max(h.litterTop, mossSurfaceAt(h, iso.x));
+  iso.y = approach(iso.y, ground, iso.speed * ISOPOD_CLIMB_FACTOR * 2 * dt);
+  if (breaksSurface(iso, h) && world.random() < 0.8 * dt) addRipple(world, iso.x, 0.45);
+  if ((iso.facing < 0 && iso.x <= b.x0) || (iso.facing > 0 && iso.x >= b.x1)) {
+    // At the glass: turn head-up and climb, tail still on the moss.
+    iso.wall = iso.facing;
+    iso.x = iso.wall < 0 ? 0 : h.width;
+    iso.y += ISOPOD_LENGTH_CM * 0.4;
+    iso.facing = 1;
+    iso.mode = 'climbing';
+  }
+}
+
+/** Where a pill bug on the glass wants to be: clear of the water, of its neighbour, and within reach. */
+function clingTarget(world: FaunaWorld, iso: Isopod, h: Habitat): number {
+  let target = Math.max(h.waterLevel + ISOPOD_CLEARANCE_CM, h.litterTop + ISOPOD_LENGTH_CM * 0.5);
+  for (const other of world.isopods) {
+    if (other === iso || other.wall !== iso.wall || other.mode === 'drowned') continue;
+    if (Math.abs(other.y - target) < ISOPOD_LENGTH_CM * 1.05) target = other.y + ISOPOD_LENGTH_CM * 1.05;
+  }
+  return Math.min(target, ISOPOD_GLASS_REACH_CM);
+}
+
+function behaveOnGlass(world: FaunaWorld, iso: Isopod, env: FaunaEnvironment, dt: number): void {
+  const h = env.habitat;
+  const underwater = isopodUnderwater(iso, h);
+  const pace = iso.speed * ISOPOD_CLIMB_FACTOR * (underwater ? ISOPOD_SWIM_FACTOR : 1);
+  const allClear = h.waterLevel < -FLOOD_ALL_CLEAR_DEPTH_CM;
+  if (iso.mode === 'descending') {
+    if (!allClear) {
+      // The water is back: up again.
+      iso.mode = 'climbing';
+      iso.facing = 1;
+      return;
+    }
+    const step = pace * dt;
+    iso.y -= step;
+    iso.gait += step;
+    if (iso.y <= h.litterTop + ISOPOD_LENGTH_CM * 0.4) {
+      // Back onto the litter, sheltering against the glass it came down.
+      dropToLitter(iso, h);
+      iso.mode = 'resting';
+      iso.timer = restFor(world, isopodActivity(env.light), true);
+    }
+    return;
+  }
+  if (allClear) {
+    iso.mode = 'descending';
+    iso.facing = -1;
+    return;
+  }
+  const target = clingTarget(world, iso, h);
+  if (iso.y < target - 0.02) {
+    iso.mode = 'climbing';
+    iso.facing = 1;
+    const step = Math.min(target - iso.y, pace * dt);
+    iso.y += step;
+    iso.gait += step;
+    if (breaksSurface(iso, h) && world.random() < 0.8 * dt) addRipple(world, isopodCentre(iso, h).x - 0.25 * iso.wall, 0.4);
+  } else {
+    iso.mode = 'clinging';
+  }
+}
+
+/** Two pill bugs that meet on the litter turn back rather than pass through each other. */
 function separateIsopods(world: FaunaWorld, habitat: Habitat): void {
   const minGap = ISOPOD_LENGTH_CM * 0.95;
   const b = isopodBounds(habitat);
@@ -409,6 +681,7 @@ function separateIsopods(world: FaunaWorld, habitat: Habitat): void {
     for (let j = i + 1; j < isopods.length; j++) {
       const a = isopods[i]!;
       const c = isopods[j]!;
+      if (a.wall !== 0 || c.wall !== 0 || a.mode === 'drowned' || c.mode === 'drowned') continue;
       const gap = c.x - a.x;
       if (Math.abs(gap) >= minGap) continue;
       const sign = gap >= 0 ? 1 : -1;
@@ -422,22 +695,140 @@ function separateIsopods(world: FaunaWorld, habitat: Habitat): void {
   }
 }
 
-function behaveSpringtail(world: FaunaWorld, st: Springtail, env: FaunaEnvironment, dt: number): void {
-  if (env.health !== 'optimal' || st.hop) return;
+/** Move a springtail between its home and the water surface as a flood comes and goes. */
+function resolveZone(st: Springtail, h: Habitat): void {
+  if (st.hop) return;
+  const onWater = h.flooded && h.waterLevel >= h.litterTop - 0.05;
+  switch (st.zone) {
+    case 'water':
+      if (!onWater) {
+        // The flood has drained from under it: stranded back on the litter and moss (or the glass).
+        st.zone = st.home === 'glass' ? 'glass' : 'surface';
+        st.drift = 0;
+        const b = springtailBounds(st.zone, st.side, h);
+        st.x = clamp(st.x, b.x0, b.x1);
+        st.y = st.zone === 'glass' ? b.y0 : clamp(h.litterTop, b.y0, b.y1);
+      } else {
+        st.y = h.waterLevel;
+      }
+      return;
+    case 'soil': {
+      const b = springtailBounds('soil', st.side, h);
+      if (b.y1 - b.y0 < 0.15) {
+        // Waterlogged right up to the surface: it climbs out of the drowned pores.
+        enterWaterOrSurface(st, h, onWater);
+      } else if (st.y < b.y0) {
+        st.y = b.y0; // the rising table pushes it up through the pores
+      }
+      return;
+    }
+    case 'surface': {
+      if (onWater && st.y <= h.waterLevel + 0.04) {
+        enterWaterOrSurface(st, h, true);
+        return;
+      }
+      if (st.home === 'soil') {
+        const soil = springtailBounds('soil', st.side, h);
+        if (soil.y1 - soil.y0 >= 0.6) {
+          // The pores have drained: back down into the soil.
+          st.zone = 'soil';
+          st.y = -0.3;
+          st.x = clamp(st.x, soil.x0, soil.x1);
+        }
+      }
+      return;
+    }
+    case 'glass': {
+      const b = springtailBounds('glass', st.side, h);
+      if (st.y < b.y0) st.y = b.y0;
+      return;
+    }
+  }
+}
+
+function enterWaterOrSurface(st: Springtail, h: Habitat, onWater: boolean): void {
+  st.zone = onWater ? 'water' : 'surface';
+  const b = springtailBounds(st.zone, st.side, h);
+  st.x = clamp(st.x, b.x0, b.x1);
+  st.y = onWater ? h.waterLevel : clamp(h.litterTop, b.y0, b.y1);
+  st.drift = 0;
+}
+
+/** Capillary attraction pulls floaters together within this range (cm)… */
+const RAFT_CAPTURE_CM = 1.4;
+/** …until they touch. */
+const RAFT_CONTACT_CM = 0.12;
+
+/** Float on the meniscus: drift with the surface currents and gather into rafts, clear of the glass. */
+function raft(world: FaunaWorld, st: Springtail, env: FaunaEnvironment, dt: number): void {
+  const h = env.habitat;
   const r = world.random;
+  // Slow sloshing modes carry the surface back and forth across the bore, still at the glass.
+  const u = st.x / h.width;
+  const current =
+    0.3 * Math.sin(Math.PI * u) * Math.sin(world.minutes * 0.15 + 0.7) +
+    0.12 * Math.sin(2 * Math.PI * u) * Math.sin(world.minutes * 0.23 + 2.1);
+  // The "Cheerios effect": dimples around hydrophobic bodies draw floaters together.
+  let pull = 0;
+  for (const other of world.springtails) {
+    if (other === st || other.zone !== 'water' || other.hop) continue;
+    const dx = other.x - st.x;
+    const d = Math.abs(dx);
+    if (d > RAFT_CAPTURE_CM || d < 1e-9) continue;
+    const towards = dx > 0 ? 1 : -1;
+    pull += d > RAFT_CONTACT_CM ? 0.9 * towards * (1 - d / RAFT_CAPTURE_CM) : -1.2 * towards * (1 - d / RAFT_CONTACT_CM);
+  }
+  // The meniscus curving up the hydrophilic glass pushes them away from it.
+  let push = 0;
+  const left = st.x;
+  const right = h.width - st.x;
+  if (left < 0.8) push += 1.0 * (1 - left / 0.8);
+  if (right < 0.8) push -= 1.0 * (1 - right / 0.8);
+  const paddle = env.health === 'optimal' ? (r() - 0.5) * 0.5 : 0;
+  st.drift += (current + clamp(pull, -1.5, 1.5) + push + paddle - st.drift) * Math.min(1, 3 * dt);
+  const b = springtailBounds('water', st.side, h);
+  st.x = clamp(st.x + st.drift * dt, b.x0, b.x1);
+  st.y = h.waterLevel;
+  st.heading = st.drift >= 0 ? 0 : Math.PI;
+  st.angle = st.heading + Math.sin(world.minutes * 3 + st.id) * 0.25;
+}
+
+/** A crawling or struggling pill bug close by sets off the furcula. */
+function alarmedByIsopod(world: FaunaWorld, st: Springtail, h: Habitat, dt: number): Isopod | null {
+  for (const iso of world.isopods) {
+    if (iso.mode !== 'walking' && iso.mode !== 'fleeing' && iso.mode !== 'climbing') continue;
+    const c = isopodCentre(iso, h);
+    const dx = st.x - c.x;
+    const dy = st.y - c.y;
+    if (dx * dx + dy * dy < ISOPOD_ALARM_RADIUS_CM ** 2 && world.random() < 3 * dt) return iso;
+  }
+  return null;
+}
+
+function behaveSpringtail(world: FaunaWorld, st: Springtail, env: FaunaEnvironment, dt: number): void {
+  if (st.hop) return;
   const habitat = env.habitat;
+  resolveZone(st, habitat);
+  const r = world.random;
+
+  if (st.zone === 'water') {
+    raft(world, st, env, dt);
+    if (env.health !== 'optimal') return;
+    const iso = alarmedByIsopod(world, st, habitat, dt);
+    if (iso) startHop(world, st, isopodCentre(iso, habitat).x, st.y, habitat);
+    else if (r() < 0.02 * dt) startHop(world, st, st.x + (r() - 0.5), st.y - 0.2, habitat);
+    return;
+  }
+
+  if (env.health !== 'optimal') return;
 
   if (st.zone !== 'soil') {
-    // A crawling pill bug close by sets off the furcula.
     if (st.zone === 'surface') {
-      for (const iso of world.isopods) {
-        if (iso.mode !== 'walking') continue;
-        const dx = st.x - iso.x;
-        const dy = st.y - (habitat.litterTop + ISOPOD_HEIGHT_CM / 2);
-        if (dx * dx + dy * dy < ISOPOD_ALARM_RADIUS_CM ** 2 && r() < 3 * dt) {
-          startHop(world, st, iso.x, habitat.litterTop, habitat);
-          return;
-        }
+      const iso = alarmedByIsopod(world, st, habitat, dt);
+      if (iso) {
+        const c = isopodCentre(iso, habitat);
+        startHop(world, st, c.x, c.y - ISOPOD_HEIGHT_CM / 2, habitat);
+        return;
       }
     }
     if (r() < 0.02 * dt) {
@@ -476,14 +867,26 @@ function behaveSpringtail(world: FaunaWorld, st: Springtail, env: FaunaEnvironme
   if (r() < 0.4 * dt) st.pause = 0.2 + r();
 }
 
-/** Keep everyone inside their habitat after the moss or litter changes size. */
+/** Keep everyone inside their habitat after the moss, the litter or the water changes. */
 export function settleFauna(world: FaunaWorld, habitat: Habitat): void {
   const b = isopodBounds(habitat);
-  for (const iso of world.isopods) iso.x = clamp(iso.x, b.x0, b.x1);
+  for (const iso of world.isopods) {
+    if (iso.wall !== 0) continue;
+    iso.x = clamp(iso.x, b.x0, b.x1);
+    if (iso.mode !== 'fleeing' && iso.mode !== 'drowned') iso.y = habitat.litterTop;
+  }
   for (const st of world.springtails) {
     if (st.hop) continue;
+    resolveZone(st, habitat);
     const sb = springtailBounds(st.zone, st.side, habitat);
     st.x = clamp(st.x, sb.x0, sb.x1);
     st.y = clamp(st.y, sb.y0, sb.y1);
   }
+}
+
+/** How many pill bugs have drowned. */
+export function drownedCount(world: FaunaWorld): number {
+  let n = 0;
+  for (const iso of world.isopods) if (iso.mode === 'drowned') n++;
+  return n;
 }

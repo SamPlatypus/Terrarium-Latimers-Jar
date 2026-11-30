@@ -18,6 +18,7 @@ import {
   MINUTES_PER_HOUR,
 } from '../simulation/constants';
 import type { TerrariumState } from '../simulation/engine';
+import { hydrologyOf } from '../simulation/habitat';
 
 // ─── Ring buffer ─────────────────────────────────────────────────────────────
 
@@ -76,7 +77,7 @@ export class RingBuffer {
 
 // ─── Metrics & windows ───────────────────────────────────────────────────────
 
-export type MetricId = 'co2' | 'o2' | 'rh' | 'dew';
+export type MetricId = 'co2' | 'o2' | 'rh' | 'dew' | 'water';
 export type WindowId = '24h' | '7d';
 
 export interface ReferenceLine {
@@ -136,6 +137,16 @@ export const METRICS: readonly MetricDef[] = [
     format: (v) => v.toFixed(2),
     references: [],
     minSpan: CONDENSATE_MAX_ML / 12,
+  },
+  {
+    id: 'water',
+    label: 'Water table',
+    unit: 'cm',
+    // Free-water level against the soil surface: negative in the substrate, positive standing.
+    read: (s) => hydrologyOf(s.soilWaterMm, s.standingWaterMm).levelCm,
+    format: (v) => (Math.abs(v) < 0.05 ? '0.0' : `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(1)}`),
+    references: [{ value: 0, label: 'soil surface' }],
+    minSpan: 0.5,
   },
 ];
 

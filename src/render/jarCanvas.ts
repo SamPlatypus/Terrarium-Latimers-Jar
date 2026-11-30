@@ -3,7 +3,10 @@
  *
  * Draws the jar in side elevation at its true proportions (9.5 cm bore,
  * 28.2 cm cavity): stratified substrate, moss carpet, leaf litter, dew on the
- * inner glass and the light of the room, with the fauna moving over it.
+ * inner glass and the light of the room, with the fauna moving over it. Free
+ * water darkens the strata it saturates; in a flood it stands over the moss
+ * as a translucent body with a meniscus climbing the glass, and its surface —
+ * redrawn every frame — shimmers and ripples where animals break it.
  *
  * Two layers keep this cheap enough for phones:
  *  - the environment (room, jar, substrate, moss, dew, light, labels) is
@@ -26,8 +29,26 @@ import {
   SUBSTRATE_DEPTH_CM,
 } from '../simulation/constants';
 import { mossTurgor, type HealthStatus, type TerrariumState } from '../simulation/engine';
-import { ISOPOD_HEIGHT_CM, ISOPOD_LENGTH_CM, SPRINGTAIL_LENGTH_CM, type FaunaWorld } from './fauna';
-import { habitatFor, litterThicknessCm, mossHeightCm, type Habitat } from './habitat';
+import { hydrologyOf, type Hydrology } from '../simulation/habitat';
+import {
+  ISOPOD_HEIGHT_CM,
+  ISOPOD_LENGTH_CM,
+  SPRINGTAIL_LENGTH_CM,
+  drownedCount,
+  isopodUnderwater,
+  type FaunaWorld,
+  type Isopod,
+  type Ripple,
+} from './fauna';
+import {
+  MOSS_CUSHIONS,
+  cushionProfile,
+  habitatFor,
+  litterThicknessCm,
+  mossCoverage,
+  mossHeightCm,
+  type Habitat,
+} from './habitat';
 
 // ─── Public interface ────────────────────────────────────────────────────────
 
@@ -46,6 +67,8 @@ export interface JarView {
 export interface FaunaView {
   readonly world: FaunaWorld;
   readonly health: HealthStatus;
+  /** Seconds on a free-running clock, for the water's shimmer (hold it still to freeze the surface). */
+  readonly time?: number;
 }
 
 /** The loupe, described by the point it inspects (canvas CSS pixels). */
@@ -82,7 +105,7 @@ export interface JarRenderer {
   /** Jar centimetres → canvas CSS px. */
   fromJarCm(x: number, y: number): { x: number; y: number };
   /** Plain-language description of the scene for assistive technology. */
-  describe(view: JarView, faunaActive: boolean): string;
+  describe(view: JarView, faunaActive: boolean, world?: FaunaWorld): string;
 }
 
 // ─── Geometry ────────────────────────────────────────────────────────────────
@@ -223,9 +246,8 @@ function buildDecor(): Decor {
   const width = JAR_INNER_DIAMETER_CM;
   const headspace = JAR_INNER_HEIGHT_CM - SUBSTRATE_DEPTH_CM;
 
-  const cushions: Array<Decor['cushions'][number]> = [];
-  for (let x = -0.3; x < width; ) {
-    const span = 0.7 + rand() * 0.6;
+  // The cushions' layout is shared with the fauna (they climb these mounds); only the foliage is decoration.
+  const cushions: Array<Decor['cushions'][number]> = MOSS_CUSHIONS.map((cushion) => {
     const leaves = Array.from({ length: 30 }, () => {
       const v = 0.12 + rand() * 0.88;
       return {
@@ -241,9 +263,8 @@ function buildDecor(): Decor {
       lean: (rand() - 0.5) * 1.2,
       length: 0.1 + rand() * 0.16,
     }));
-    cushions.push({ x0: x, x1: x + span, lift: 0.75 + rand() * 0.45, threshold: rand(), leaves, fringe });
-    x += span * (0.55 + rand() * 0.2);
-  }
+    return { x0: cushion.x0, x1: cushion.x1, lift: cushion.lift, threshold: cushion.threshold, leaves, fringe };
+  });
 
   // A few spore capsules on thin setae, held clear of the carpet.
   const sporophytes = [1.6, 3.9, 4.4, 6.3, 8.1].map((x) => ({
@@ -347,6 +368,9 @@ const COLOR = {
   dead: [150, 148, 142] as Rgb,
   cork: [186, 140, 88] as Rgb,
   corkDark: [132, 94, 56] as Rgb,
+  waterLine: [232, 246, 255] as Rgb,
+  waterShade: [24, 66, 104] as Rgb,
+  waterDeep: [40, 98, 142] as Rgb,
   tintNight: [70, 84, 132] as Rgb,
   tintDawn: [255, 196, 142] as Rgb,
   tintDay: [255, 253, 248] as Rgb,
@@ -388,6 +412,7 @@ export function createJarRenderer(canvas: HTMLCanvasElement): JarRenderer {
   let envVersion = 0;
   let envTint: Rgb = UNLIT;
   let habitat: Habitat = habitatFor({ detritusGrams: BASELINE_DETRITUS_G, mossBiomassGrams: BASELINE_MOSS_FRESH_G });
+  let hydro: Hydrology = hydrologyOf(32);
   let palette = faunaPalette(UNLIT);
   let lensKey = '';
   /** Regions the last frame drew over the environment, to restore next frame. */
@@ -453,13 +478,15 @@ export function createJarRenderer(canvas: HTMLCanvasElement): JarRenderer {
     c.save();
     cavityPath(c, L);
     c.clip();
+    const water = hydrologyOf(view.state.soilWaterMm, view.state.standingWaterMm);
     paintCavityAir(c, L);
     paintSubstrateBase(c, L, view.state);
     paintSubstrateTexture(c, L, decor);
-    paintWaterTable(c, L, view.state);
+    paintSaturation(c, L, water);
     paintLitter(c, L, decor, view.state);
     paintMoss(c, L, decor, view.state);
-    if (dropletSprite) paintDew(c, L, decor, view.dewMl, dropletSprite);
+    paintStandingWater(c, L, water);
+    if (dropletSprite) paintDew(c, L, decor, view.dewMl, dropletSprite, water);
     c.restore();
     paintGlass(c, L);
     if (view.sealed) paintCorkSeated(c, L, decor);
@@ -512,16 +539,18 @@ export function createJarRenderer(canvas: HTMLCanvasElement): JarRenderer {
       paintBackdrop(e, L, view, UNLIT);
       e.restore();
 
+      const water = hydrologyOf(view.state.soilWaterMm, view.state.standingWaterMm);
       e.save();
       cavityPath(e, L);
       e.clip();
       paintCavityAir(e, L);
       paintSubstrateBase(e, L, view.state);
       blitLayer(e, substrateLayer!);
-      paintWaterTable(e, L, view.state);
+      paintSaturation(e, L, water);
       paintLitter(e, L, decor, view.state);
       paintMoss(e, L, decor, view.state);
-      paintDew(e, L, decor, view.dewMl, dropletSprite!);
+      paintStandingWater(e, L, water);
+      paintDew(e, L, decor, view.dewMl, dropletSprite!, water);
       e.restore();
 
       blitLayer(e, glassLayer!);
@@ -531,8 +560,8 @@ export function createJarRenderer(canvas: HTMLCanvasElement): JarRenderer {
         paintCorkLifted(e, L, decor, tint);
         paintOpenNeck(e, L, tint);
       }
-      paintNightDew(e, L, decor, view.dewMl, night);
-      if (L.labels) paintLabels(e, L, view);
+      paintNightDew(e, L, decor, view.dewMl, night, water);
+      if (L.labels) paintLabels(e, L, view, water);
 
       // Present it; the moving layer is drawn on top by renderFrame().
       ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -545,6 +574,7 @@ export function createJarRenderer(canvas: HTMLCanvasElement): JarRenderer {
       envTint = tint;
       envVersion++;
       habitat = habitatFor(view.state);
+      hydro = water;
       palette = faunaPalette(tint);
     },
 
@@ -557,7 +587,7 @@ export function createJarRenderer(canvas: HTMLCanvasElement): JarRenderer {
       for (const r of dirty) blitRegion(ctx, env, r, dpr);
       dirty = [];
 
-      const area = faunaBounds(L, habitat, fauna.world);
+      const area = faunaBounds(L, habitat, fauna.world, hydro);
       if (area) {
         ctx.save();
         cavityPath(ctx, L);
@@ -594,7 +624,7 @@ export function createJarRenderer(canvas: HTMLCanvasElement): JarRenderer {
       return { x: layout.innerLeft + x * layout.scale, y: layout.surfaceY - y * layout.scale };
     },
 
-    describe(view, faunaActive) {
+    describe(view, faunaActive, world) {
       const { state } = view;
       const time = view.ambient > 0.25 ? 'in daylight' : view.daylight > 0 ? 'in dim light' : 'at night';
       const dew =
@@ -603,6 +633,7 @@ export function createJarRenderer(canvas: HTMLCanvasElement): JarRenderer {
           : view.dewMl > 0.15
             ? 'Dew is beading on the glass.'
             : 'The glass is clear.';
+      const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
       const fauna =
         state.healthStatus === 'optimal'
           ? faunaActive
@@ -612,9 +643,33 @@ export function createJarRenderer(canvas: HTMLCanvasElement): JarRenderer {
             ? 'curled up in torpor'
             : 'lying still in lethal anoxia';
       const seal = view.sealed ? 'sealed' : 'open, its cork lifted off';
+      const water = hydrologyOf(state.soilWaterMm, state.standingWaterMm);
+      const canopy = habitatFor(state).canopyTop;
+      const flood =
+        water.standingCm > 0
+          ? ` Water stands ${water.standingCm.toFixed(1)} cm deep over the soil${water.standingCm > canopy ? ', over the top of the moss' : ''}.`
+          : water.stratum === 'soil'
+            ? ' The soil is waterlogged.'
+            : '';
+      let escape = '';
+      if (world) {
+        const drowned = drownedCount(world);
+        const habitat = habitatFor(state);
+        const alive = world.isopods.filter((iso) => iso.mode !== 'drowned');
+        const clinging = alive.filter((iso) => iso.wall !== 0 && !isopodUnderwater(iso, habitat)).length;
+        const struggling = alive.filter((iso) => isopodUnderwater(iso, habitat)).length;
+        const rafting = world.springtails.filter((st) => st.zone === 'water').length;
+        if (clinging > 0) escape += ` ${plural(clinging, 'pill bug clings', 'pill bugs cling')} to the glass above the water.`;
+        if (struggling > 0) escape += ` ${plural(struggling, 'pill bug is', 'pill bugs are')} struggling under the water.`;
+        if (rafting > 0) escape += ` ${plural(rafting, 'springtail is', 'springtails are')} rafting on the surface.`;
+        if (drowned > 0) escape += ` ${plural(drowned, 'pill bug has', 'pill bugs have')} drowned.`;
+      }
+      // In a flood, say where the animals are rather than what they would be doing in the litter.
+      const doing = escape && state.healthStatus === 'optimal' ? '' : ` ${fauna}`;
       return (
         `Cutaway of the ${seal} jar ${time}: a moss carpet over leaf litter, soil, charcoal and clay-ball drainage, ` +
-        `with ${state.isopodCount} pill bugs and ${state.springtailCount} springtails ${fauna}. ${dew}`
+        `with ${plural(state.isopodCount, 'pill bug', 'pill bugs')} and ${plural(state.springtailCount, 'springtail', 'springtails')}${doing}.` +
+        `${flood}${escape} ${dew}`
       );
     },
   };
@@ -1190,15 +1245,151 @@ function paintSubstrateBase(ctx: CanvasRenderingContext2D, L: JarLayout, state: 
   ctx.fillRect(L.innerLeft, L.surfaceY, width, L.charcoalTop - L.surfaceY);
 }
 
-/** Free water collects in the clay-ball false bottom as the substrate nears saturation. */
-function paintWaterTable(ctx: CanvasRenderingContext2D, L: JarLayout, state: TerrariumState): void {
-  const fill = clamp((state.soilWaterMm - 25) / (SOIL_WATER_CAPACITY_MM - 25), 0, 1);
-  if (fill <= 0) return;
-  const level = L.innerBottom - fill * (L.innerBottom - L.drainageTop);
-  ctx.fillStyle = rgb(COLOR.water, 0.5);
-  ctx.fillRect(L.innerLeft, level, L.innerRight - L.innerLeft, L.innerBottom - level + 1);
-  ctx.fillStyle = 'rgba(210,236,250,0.55)';
-  ctx.fillRect(L.innerLeft, level, L.innerRight - L.innerLeft, Math.max(1, 0.04 * L.scale));
+// ─── Water ───────────────────────────────────────────────────────────────────
+
+/** The meniscus climbs the hydrophilic glass this high (cm), falling away over the capillary length. */
+const MENISCUS_RISE_CM = 0.28;
+const CAPILLARY_LENGTH_CM = 0.27;
+/** Ripples travel out as wave packets: amplitude and wavelength (cm), speed (cm per real second), fade (s). */
+const RIPPLE_AMPLITUDE_CM = 0.07;
+const RIPPLE_WAVENUMBER = (2 * Math.PI) / 0.45;
+const RIPPLE_SPEED_CM_S = 2.2;
+const RIPPLE_FADE_S = 0.8;
+const RIPPLE_PACKET_CM = 0.5;
+
+/** Where the water surface is sampled across the bore (cm): finely at the walls, where the meniscus bends. */
+const SURFACE_SAMPLES_CM: readonly number[] = (() => {
+  const edge = [0, 0.02, 0.05, 0.1, 0.16, 0.24, 0.34, 0.46, 0.6];
+  const xs = new Set<number>(edge);
+  for (let x = 0.7; x < JAR_INNER_DIAMETER_CM - 0.65; x += 0.1) xs.add(Math.round(x * 1000) / 1000);
+  for (const e of edge) xs.add(JAR_INNER_DIAMETER_CM - e);
+  return [...xs].sort((a, b) => a - b);
+})();
+
+/** Height of the meniscus above the flat water level at x (cm). */
+export function meniscusLiftCm(xCm: number): number {
+  return (
+    MENISCUS_RISE_CM *
+    (Math.exp(-xCm / CAPILLARY_LENGTH_CM) + Math.exp(-(JAR_INNER_DIAMETER_CM - xCm) / CAPILLARY_LENGTH_CM))
+  );
+}
+
+/** Displacement of the water surface at x by ripples and a faint, slow shimmer (cm). */
+export function waveHeightCm(xCm: number, ripples: readonly Ripple[], time: number): number {
+  let y = 0.006 * Math.sin(xCm * 4.7 + time * 1.6) + 0.004 * Math.sin(xCm * 11.3 - time * 2.4);
+  for (const ripple of ripples) {
+    const d = Math.abs(xCm - ripple.x) - ripple.age * RIPPLE_SPEED_CM_S;
+    if (d > 3 * RIPPLE_PACKET_CM || d < -3 * RIPPLE_PACKET_CM) continue;
+    y +=
+      ripple.strength *
+      RIPPLE_AMPLITUDE_CM *
+      Math.exp(-ripple.age / RIPPLE_FADE_S) *
+      Math.cos(RIPPLE_WAVENUMBER * d) *
+      Math.exp(-((d / RIPPLE_PACKET_CM) ** 2));
+  }
+  return y;
+}
+
+/**
+ * Water filling the drained pores below the table: wet media read darker and
+ * cooler; the free water itself shows blue in the large voids between the
+ * clay balls and charcoal, and as a faint sheen in the fine soil.
+ */
+function paintSaturation(ctx: CanvasRenderingContext2D, L: JarLayout, water: Hydrology): void {
+  if (water.tableCm <= 0) return;
+  const s = L.scale;
+  const width = L.innerRight - L.innerLeft;
+  const table = Math.max(L.surfaceY, L.innerBottom - water.tableCm * s);
+  const coarseTop = Math.max(table, L.charcoalTop);
+  ctx.save();
+  ctx.globalCompositeOperation = 'multiply';
+  if (table < L.charcoalTop) {
+    // Waterlogged soil: darker and a little cooler, every pore full.
+    ctx.fillStyle = 'rgb(168,166,178)';
+    ctx.fillRect(L.innerLeft, table, width, L.charcoalTop - table);
+  }
+  ctx.fillStyle = 'rgb(196,204,216)';
+  ctx.fillRect(L.innerLeft, coarseTop, width, L.innerBottom - coarseTop + 1);
+  ctx.restore();
+  // Between the clay balls and the charcoal the water itself shows.
+  ctx.fillStyle = rgb(COLOR.water, 0.3);
+  ctx.fillRect(L.innerLeft, coarseTop, width, L.innerBottom - coarseTop + 1);
+  if (table < L.charcoalTop) {
+    ctx.fillStyle = rgb(COLOR.water, 0.1);
+    ctx.fillRect(L.innerLeft, table, width, L.charcoalTop - table);
+  }
+  if (water.standingCm === 0) {
+    // The table's top catches the light through the glass.
+    ctx.fillStyle = 'rgba(214,238,250,0.55)';
+    ctx.fillRect(L.innerLeft, table, width, Math.max(1, 0.04 * s));
+  }
+}
+
+/** Water standing over the soil: translucent, bluer with depth, its top curving up the glass. */
+function paintStandingWater(ctx: CanvasRenderingContext2D, L: JarLayout, water: Hydrology): void {
+  if (water.standingCm <= 0) return;
+  const s = L.scale;
+  const level = L.surfaceY - water.standingCm * s;
+  ctx.beginPath();
+  ctx.moveTo(L.innerLeft, L.surfaceY + 1);
+  for (const xCm of SURFACE_SAMPLES_CM) ctx.lineTo(L.innerLeft + xCm * s, level - meniscusLiftCm(xCm) * s);
+  ctx.lineTo(L.innerRight, L.surfaceY + 1);
+  ctx.closePath();
+  const body = ctx.createLinearGradient(0, level, 0, L.surfaceY);
+  body.addColorStop(0, 'rgba(130,190,226,0.22)');
+  body.addColorStop(1, 'rgba(40,98,146,0.42)');
+  ctx.fillStyle = body;
+  ctx.fill();
+}
+
+/**
+ * The surface seen edge-on, redrawn every frame: a bright line with a darker
+ * underside, carrying the meniscus, the ripples and a few drifting glints.
+ */
+function paintWaterSurface(
+  ctx: CanvasRenderingContext2D,
+  L: JarLayout,
+  h: Habitat,
+  ripples: readonly Ripple[],
+  time: number,
+  p: FaunaPalette,
+): void {
+  if (!h.flooded) return;
+  const s = L.scale;
+  const level = L.surfaceY - h.waterLevel * s;
+  const line = Math.max(1, 0.035 * s);
+  const ys = SURFACE_SAMPLES_CM.map((xCm) => level - (meniscusLiftCm(xCm) + waveHeightCm(xCm, ripples, time)) * s);
+  const trace = (dy: number): void => {
+    ctx.beginPath();
+    SURFACE_SAMPLES_CM.forEach((xCm, i) => {
+      const x = L.innerLeft + xCm * s;
+      if (i === 0) ctx.moveTo(x, ys[i]! + dy);
+      else ctx.lineTo(x, ys[i]! + dy);
+    });
+  };
+  ctx.save();
+  ctx.lineJoin = 'round';
+  trace(line * 1.2);
+  ctx.strokeStyle = rgb(p.waterShade, 0.4);
+  ctx.lineWidth = line;
+  ctx.stroke();
+  trace(0);
+  ctx.strokeStyle = rgb(p.waterLine, 0.85);
+  ctx.lineWidth = line;
+  ctx.stroke();
+  // Glints sliding slowly along the surface.
+  ctx.strokeStyle = rgb(p.waterLine, 0.95);
+  ctx.lineWidth = line * 1.6;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  for (let k = 0; k < 3; k++) {
+    const xCm = 0.8 + ((k * 3.1 + time * 0.12) % (JAR_INNER_DIAMETER_CM - 1.6));
+    const y = level - (meniscusLiftCm(xCm) + waveHeightCm(xCm, ripples, time)) * s;
+    ctx.moveTo(L.innerLeft + xCm * s, y);
+    ctx.lineTo(L.innerLeft + (xCm + 0.35) * s, y);
+  }
+  ctx.stroke();
+  ctx.restore();
 }
 
 function paintLitter(ctx: CanvasRenderingContext2D, L: JarLayout, decor: Decor, state: TerrariumState): void {
@@ -1228,7 +1419,7 @@ function paintLitter(ctx: CanvasRenderingContext2D, L: JarLayout, decor: Decor, 
 function paintMoss(ctx: CanvasRenderingContext2D, L: JarLayout, decor: Decor, state: TerrariumState): void {
   const s = L.scale;
   const vigor = clamp(state.mossBiomassGrams / BASELINE_MOSS_FRESH_G, 0, 3);
-  const coverage = clamp(vigor ** 0.6 * 0.96, 0, 1);
+  const coverage = mossCoverage(state.mossBiomassGrams);
   if (coverage <= 0.005) return;
   const height = mossHeightCm(state.mossBiomassGrams) * s;
   const base = L.surfaceY - litterThicknessCm(state.detritusGrams) * s * 0.55;
@@ -1245,8 +1436,8 @@ function paintMoss(ctx: CanvasRenderingContext2D, L: JarLayout, decor: Decor, st
   const tipColor = pick('tip');
 
   const visible = decor.cushions.filter((cushion) => cushion.threshold <= coverage);
-  // The cubic dome below peaks at 0.94 of its height; this matches its profile.
-  const profile = (u: number): number => 3.75 * u * (1 - u);
+  // The cubic dome below peaks at 0.94 of its height; the shared profile matches it.
+  const profile = cushionProfile;
 
   // 1. The mat: overlapping cushions.
   const mat = ctx.createLinearGradient(0, base, 0, base - height);
@@ -1335,11 +1526,23 @@ function paintMoss(ctx: CanvasRenderingContext2D, L: JarLayout, decor: Decor, st
   }
 }
 
-function paintDew(ctx: CanvasRenderingContext2D, L: JarLayout, decor: Decor, dewMl: number, sprite: HTMLCanvasElement): void {
+/** The lowest the dew reaches on the glass: just over the moss, or the water line in a flood (canvas px). */
+function dewFloor(L: JarLayout, water: Hydrology): number {
+  return Math.min(L.surfaceY - 1.6 * L.scale, L.surfaceY - (water.standingCm + MENISCUS_RISE_CM) * L.scale);
+}
+
+function paintDew(
+  ctx: CanvasRenderingContext2D,
+  L: JarLayout,
+  decor: Decor,
+  dewMl: number,
+  sprite: HTMLCanvasElement,
+  water: Hydrology,
+): void {
   const s = L.scale;
   const amount = dewCoverage(dewMl);
   if (amount <= 0.002) return;
-  const mossTop = L.surfaceY - 1.6 * s;
+  const mossTop = dewFloor(L, water);
 
   // Fine fog first, then discrete droplets.
   const fog = smooth(0, 0.55, amount);
@@ -1353,7 +1556,9 @@ function paintDew(ctx: CanvasRenderingContext2D, L: JarLayout, decor: Decor, dew
   for (const drop of decor.droplets) {
     if (drop.threshold > amount * 1.05) break; // sorted by threshold
     const r = Math.max(0.8, drop.r * s * grow);
-    ctx.drawImage(sprite, L.innerLeft + drop.x * s - r, L.innerTop + drop.y * s - r, 2 * r, 2 * r);
+    const y = L.innerTop + drop.y * s;
+    if (y + r > mossTop) continue; // below the water line the glass is simply wet
+    ctx.drawImage(sprite, L.innerLeft + drop.x * s - r, y - r, 2 * r, 2 * r);
   }
 
   // Above the beading threshold, drops coalesce and run, leaving clear tracks.
@@ -1384,11 +1589,18 @@ function dewCoverage(dewMl: number): number {
  * At night the multiply tint swallows the dew, so add back faint glints and
  * haze — a dark room's last light catching the droplets.
  */
-function paintNightDew(ctx: CanvasRenderingContext2D, L: JarLayout, decor: Decor, dewMl: number, night: number): void {
+function paintNightDew(
+  ctx: CanvasRenderingContext2D,
+  L: JarLayout,
+  decor: Decor,
+  dewMl: number,
+  night: number,
+  water: Hydrology,
+): void {
   const amount = dewCoverage(dewMl);
   if (amount <= 0.002 || night <= 0.02) return;
   const s = L.scale;
-  const mossTop = L.surfaceY - 1.6 * s;
+  const mossTop = dewFloor(L, water);
   ctx.save();
   cavityPath(ctx, L);
   ctx.clip();
@@ -1404,6 +1616,7 @@ function paintNightDew(ctx: CanvasRenderingContext2D, L: JarLayout, decor: Decor
     const r = Math.max(0.6, drop.r * s * grow * 0.28);
     const x = L.innerLeft + drop.x * s - drop.r * s * grow * 0.3;
     const y = L.innerTop + drop.y * s - drop.r * s * grow * 0.35;
+    if (y > mossTop) continue;
     ctx.moveTo(x + r, y);
     ctx.arc(x, y, r, 0, Math.PI * 2);
   }
@@ -1433,7 +1646,7 @@ function paintAmbientTint(ctx: CanvasRenderingContext2D, L: JarLayout, tint: Rgb
   }
 }
 
-function paintLabels(ctx: CanvasRenderingContext2D, L: JarLayout, view: JarView): void {
+function paintLabels(ctx: CanvasRenderingContext2D, L: JarLayout, view: JarView, water: Hydrology): void {
   const s = L.scale;
   const light = clamp(view.ambient, 0, 1);
   const onLight = smooth(0, 0.42, light) > 0.5;
@@ -1447,13 +1660,31 @@ function paintLabels(ctx: CanvasRenderingContext2D, L: JarLayout, view: JarView)
       ? { y: (L.corkTop + L.mouthTop) / 2, title: 'Cork seal', sub: 'airtight' }
       : { y: L.mouthTop + 0.2 * s, title: 'Open neck', sub: 'trading air with the room' },
     { y: L.innerTop + 2.6 * s, title: 'Dew film', sub: `${view.state.condensedWaterMl.toFixed(2)} mL` },
-    { y: (L.innerTop + mossTop) / 2 + 3 * s, title: 'Headspace', sub: '1.5 L of air' },
+    {
+      y: (L.innerTop + mossTop) / 2 + 3 * s,
+      title: 'Headspace',
+      sub: `${view.state.headspaceMl >= 1499.5 ? '1.5' : (view.state.headspaceMl / 1000).toFixed(2)} L of air`,
+    },
     { y: mossTop + 0.35 * s, title: 'Moss carpet', sub: `${view.state.mossBiomassGrams.toFixed(2)} g` },
     { y: L.surfaceY - 0.1 * s, title: 'Leaf litter', sub: `${view.state.detritusGrams.toFixed(2)} g` },
     { y: (L.surfaceY + L.charcoalTop) / 2, title: 'Soil', sub: 'coir and peat' },
     { y: (L.charcoalTop + L.meshTop) / 2, title: 'Charcoal', sub: 'over mesh' },
     { y: (L.drainageTop + L.innerBottom) / 2, title: 'Clay-ball drainage', sub: 'LECA' },
   ];
+  if (water.standingCm > 0) {
+    items.push({
+      y: L.surfaceY - water.standingCm * s + 0.25 * s,
+      title: 'Standing water',
+      sub: `${water.standingCm.toFixed(1)} cm deep · ${Math.round(water.standingMl)} mL`,
+    });
+  } else if (water.tableCm > 0.05) {
+    items.push({
+      y: L.innerBottom - water.tableCm * s,
+      title: 'Water table',
+      sub: `${(SUBSTRATE_DEPTH_CM - water.tableCm).toFixed(1)} cm below the surface`,
+    });
+  }
+  items.sort((a, b) => a.y - b.y);
 
   // Stack labels downwards without overlap, then pull them back above the floating controls.
   const gap = 30;
@@ -1497,7 +1728,7 @@ function paintLabels(ctx: CanvasRenderingContext2D, L: JarLayout, view: JarView)
 
 // ─── Fauna ───────────────────────────────────────────────────────────────────
 
-interface FaunaPalette {
+interface CreaturePalette {
   readonly body: Rgb;
   readonly bodyLight: Rgb;
   readonly shade: Rgb;
@@ -1507,9 +1738,16 @@ interface FaunaPalette {
   readonly deadShade: Rgb;
 }
 
+interface FaunaPalette extends CreaturePalette {
+  /** The same animals seen through water. */
+  readonly submerged: CreaturePalette;
+  readonly waterLine: Rgb;
+  readonly waterShade: Rgb;
+}
+
 /** Fauna are drawn over the lit scene, so their colours are lit by the same tint. */
 function faunaPalette(tint: Rgb): FaunaPalette {
-  return {
+  const creatures: CreaturePalette = {
     body: lit(COLOR.isopod, tint),
     bodyLight: lit(mixRgb(COLOR.isopod, [226, 228, 232], 0.4), tint),
     shade: lit(COLOR.isopodShade, tint),
@@ -1518,27 +1756,58 @@ function faunaPalette(tint: Rgb): FaunaPalette {
     dead: lit(COLOR.dead, tint),
     deadShade: lit(mixRgb(COLOR.dead, [80, 80, 80], 0.5), tint),
   };
+  const deep = lit(COLOR.waterDeep, tint);
+  const under = (c: Rgb): Rgb => mixRgb(c, deep, 0.45);
+  return {
+    ...creatures,
+    submerged: {
+      body: under(creatures.body),
+      bodyLight: under(creatures.bodyLight),
+      shade: under(creatures.shade),
+      springtail: under(creatures.springtail),
+      springtailHead: under(creatures.springtailHead),
+      dead: under(creatures.dead),
+      deadShade: under(creatures.deadShade),
+    },
+    waterLine: lit(COLOR.waterLine, tint),
+    waterShade: lit(COLOR.waterShade, tint),
+  };
 }
 
-/** Screen rectangle holding every animal this frame (with room for legs, antennae and hops). */
-function faunaBounds(L: JarLayout, habitat: Habitat, world: FaunaWorld): Rect | null {
-  if (world.isopods.length === 0 && world.springtails.length === 0) return null;
+/** Screen rectangle holding every animal and the water surface this frame (with room for legs, antennae, hops, ripples). */
+function faunaBounds(L: JarLayout, habitat: Habitat, world: FaunaWorld, water: Hydrology): Rect | null {
+  const flooded = water.standingCm > 0;
+  if (world.isopods.length === 0 && world.springtails.length === 0 && !flooded) return null;
   const s = L.scale;
   let x0 = Infinity;
   let x1 = -Infinity;
   let y0 = Infinity;
   let y1 = -Infinity;
   for (const iso of world.isopods) {
-    x0 = Math.min(x0, iso.x - ISOPOD_LENGTH_CM);
-    x1 = Math.max(x1, iso.x + ISOPOD_LENGTH_CM);
-    y0 = Math.min(y0, habitat.litterTop - 0.3);
-    y1 = Math.max(y1, habitat.litterTop + ISOPOD_HEIGHT_CM + 0.7);
+    if (iso.wall !== 0) {
+      const wx = iso.wall < 0 ? 0 : habitat.width;
+      x0 = Math.min(x0, wx - ISOPOD_HEIGHT_CM - 0.8);
+      x1 = Math.max(x1, wx + ISOPOD_HEIGHT_CM + 0.8);
+      y0 = Math.min(y0, iso.y - ISOPOD_LENGTH_CM / 2 - 0.7);
+      y1 = Math.max(y1, iso.y + ISOPOD_LENGTH_CM / 2 + 0.7);
+    } else {
+      x0 = Math.min(x0, iso.x - ISOPOD_LENGTH_CM);
+      x1 = Math.max(x1, iso.x + ISOPOD_LENGTH_CM);
+      y0 = Math.min(y0, iso.y - 0.3);
+      y1 = Math.max(y1, iso.y + ISOPOD_HEIGHT_CM + 0.7);
+    }
   }
   for (const st of world.springtails) {
     x0 = Math.min(x0, st.x - 0.6);
     x1 = Math.max(x1, st.x + 0.6);
     y0 = Math.min(y0, st.y - 0.6);
     y1 = Math.max(y1, st.y + 0.6);
+  }
+  if (flooded) {
+    x0 = Math.min(x0, 0);
+    x1 = Math.max(x1, habitat.width);
+    y0 = Math.min(y0, habitat.waterLevel - 0.25);
+    y1 = Math.max(y1, habitat.waterLevel + 2 * MENISCUS_RISE_CM + 0.25);
   }
   const left = L.innerLeft + x0 * s;
   const right = L.innerLeft + x1 * s;
@@ -1549,24 +1818,47 @@ function faunaBounds(L: JarLayout, habitat: Habitat, world: FaunaWorld): Rect | 
 
 function paintFauna(ctx: CanvasRenderingContext2D, L: JarLayout, habitat: Habitat, fauna: FaunaView, palette: FaunaPalette): void {
   const s = L.scale;
-  const dead = fauna.health === 'lethal_anoxia';
-  for (const st of fauna.world.springtails) {
-    drawSpringtail(
-      ctx,
-      L.innerLeft + st.x * s,
-      L.surfaceY - st.y * s,
-      s,
-      -st.angle,
-      fauna.health,
-      st.zone === 'soil' ? 0.75 : 1,
-      palette,
-    );
+  const { world, health } = fauna;
+  const time = fauna.time ?? 0;
+  const dead = health === 'lethal_anoxia';
+  const below = (iso: Isopod): boolean =>
+    iso.mode === 'drowned' ? habitat.waterLevel > iso.y + ISOPOD_HEIGHT_CM / 2 : isopodUnderwater(iso, habitat);
+
+  // Inside the soil, then under the water, then the surface, then everything in the air.
+  for (const st of world.springtails) {
+    if (st.zone !== 'soil') continue;
+    drawSpringtail(ctx, L.innerLeft + st.x * s, L.surfaceY - st.y * s, s, -st.angle, health, 0.75, palette);
   }
-  const ground = L.surfaceY - habitat.litterTop * s;
-  for (const iso of fauna.world.isopods) {
-    drawIsopod(ctx, L.innerLeft + iso.x * s, ground, s, iso.facing, iso.curl, dead, iso.gait, iso.mode === 'walking', palette);
+  for (const iso of world.isopods) if (below(iso)) drawPillBug(ctx, L, iso, dead, palette.submerged);
+  paintWaterSurface(ctx, L, habitat, world.ripples, time, palette);
+  const level = L.surfaceY - habitat.waterLevel * s;
+  const girth = SPRINGTAIL_LENGTH_CM * 2 * s * 0.32;
+  for (const st of world.springtails) {
+    if (st.zone === 'soil') continue;
+    // Rafters ride the surface film, bobbing with its ripples.
+    const y =
+      st.zone === 'water' && !st.hop
+        ? level - (meniscusLiftCm(st.x) + waveHeightCm(st.x, world.ripples, time)) * s - girth * 0.45
+        : L.surfaceY - st.y * s;
+    drawSpringtail(ctx, L.innerLeft + st.x * s, y, s, -st.angle, health, 1, palette);
   }
+  for (const iso of world.isopods) if (!below(iso)) drawPillBug(ctx, L, iso, dead, palette);
 }
+
+function drawPillBug(ctx: CanvasRenderingContext2D, L: JarLayout, iso: Isopod, dead: boolean, p: CreaturePalette): void {
+  const s = L.scale;
+  const moving = iso.mode === 'walking' || iso.mode === 'fleeing' || iso.mode === 'climbing' || iso.mode === 'descending';
+  if (iso.wall !== 0) {
+    // Gripping the glass, belly to the wall.
+    const x = iso.wall < 0 ? L.innerLeft : L.innerRight;
+    drawIsopod(ctx, x, L.surfaceY - iso.y * s, s, iso.facing, iso.curl, false, iso.gait, moving, p, iso.wall < 0 ? 'wall-left' : 'wall-right');
+    return;
+  }
+  const drowned = iso.mode === 'drowned';
+  drawIsopod(ctx, L.innerLeft + iso.x * s, L.surfaceY - iso.y * s, s, iso.facing, drowned ? 0 : iso.curl, dead || drowned, iso.gait, moving, p, 'ground');
+}
+
+type IsopodPose = 'ground' | 'wall-left' | 'wall-right';
 
 function drawIsopod(
   ctx: CanvasRenderingContext2D,
@@ -1578,14 +1870,24 @@ function drawIsopod(
   dead: boolean,
   gait: number,
   walking: boolean,
-  p: FaunaPalette,
+  p: CreaturePalette,
+  pose: IsopodPose = 'ground',
 ): void {
   const len = ISOPOD_LENGTH_CM * s;
   const tall = ISOPOD_HEIGHT_CM * s;
   const line = Math.max(0.6, 0.035 * s);
   ctx.save();
   ctx.translate(x, ground);
-  ctx.scale(facing, 1);
+  // On the glass the body stands up its wall: legs against the glass, head up (facing +1) or down.
+  if (pose === 'wall-left') {
+    ctx.rotate(Math.PI / 2);
+    ctx.scale(facing === 1 ? -1 : 1, 1);
+  } else if (pose === 'wall-right') {
+    ctx.rotate(-Math.PI / 2);
+    ctx.scale(facing === 1 ? 1 : -1, 1);
+  } else {
+    ctx.scale(facing, 1);
+  }
 
   if (dead) {
     // On its back: pale underside up, legs in the air.
@@ -1700,7 +2002,7 @@ function drawSpringtail(
   angle: number,
   health: HealthStatus,
   opacity: number,
-  p: FaunaPalette,
+  p: CreaturePalette,
 ): void {
   const len = SPRINGTAIL_LENGTH_CM * 2 * s; // drawn at twice life size
   const girth = len * 0.32;
