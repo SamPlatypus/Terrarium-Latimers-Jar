@@ -268,7 +268,7 @@ export const ISOPOD_RESPIRATION_UMOL_PER_HOUR = 0.2;
 export const SPRINGTAIL_RESPIRATION_UMOL_PER_HOUR = 0.004;
 /** Detritivores feed on litter; intake (and so respiration) halves at this much detritus. */
 export const FAUNA_FOOD_HALF_SATURATION_G = 0.05;
-/** Metabolic depression during hypoxic torpor. Aerobic metabolism stops in lethal anoxia. */
+/** Metabolic depression during hypoxic torpor. Aerobic metabolism stops in an anoxic coma. */
 export const TORPOR_METABOLIC_FACTOR = 0.3;
 /**
  * A pill bug kept under water this long (fauna minutes) drowns, for good.
@@ -297,7 +297,7 @@ export const FAUNA_O2_HALF_SATURATION_PPM = 15_000;
 /** Isopods and springtails become torpid below 12 % O₂ and recover above 13 %. */
 export const HYPOXIC_TORPOR_ENTER_O2_PPM = 120_000;
 export const HYPOXIC_TORPOR_EXIT_O2_PPM = 130_000;
-/** Below 2 % O₂ aerobic animal life cannot be sustained; conditions ease above 3 %. */
+/** Below 2 % O₂ the animals fall into an anoxic coma, recovering once O₂ is back above 3 %. */
 export const LETHAL_ANOXIA_ENTER_O2_PPM = 20_000;
 export const LETHAL_ANOXIA_EXIT_O2_PPM = 30_000;
 

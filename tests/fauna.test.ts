@@ -159,7 +159,7 @@ describe('pill bugs', () => {
     expect(isopodAt(world, 0.2, habitat.litterTop + 4, 0.2, habitat)).toBeNull();
   });
 
-  it('curl up and stay put in hypoxic torpor, and lie still in lethal anoxia', () => {
+  it('curl up and stay put in hypoxic torpor, and lie still in an anoxic coma', () => {
     const torpid = createFauna(2, 30, habitat, 4);
     const before = torpid.isopods.map((i) => i.x);
     run(torpid, env(0, 'hypoxic_torpor'), 30);

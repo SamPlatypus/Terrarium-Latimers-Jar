@@ -521,7 +521,7 @@ function boot(): void {
           ? 'Oxygen has recovered: the fauna are active again.'
           : state.healthStatus === 'hypoxic_torpor'
             ? 'Hypoxic torpor: oxygen is below 12 percent and the fauna have curled up.'
-            : 'Lethal anoxia: oxygen is below 2 percent.',
+            : 'Anoxic coma: oxygen is below 2 percent.',
       );
     }
 

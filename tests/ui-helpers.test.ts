@@ -108,6 +108,6 @@ describe('HUD formatting', () => {
       expect(copy.detail).toContain('2 pill bugs');
       expect(copy.detail).toContain('30 springtails');
     }
-    expect(healthCopy(createInitialState({ o2Ppm: 10_000 })).title).toBe('Lethal anoxia');
+    expect(healthCopy(createInitialState({ o2Ppm: 10_000 })).title).toBe('Anoxic coma');
   });
 });

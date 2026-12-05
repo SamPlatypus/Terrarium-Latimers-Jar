@@ -142,6 +142,7 @@ import { SATURATION_MM, headspaceForStanding, livingLayer, soilAeration, submerg
 
 // ─── Public state ────────────────────────────────────────────────────────────
 
+/** Fauna health. 'lethal_anoxia' is shown to users as "Anoxic coma": the animals recover when O₂ returns. */
 export type HealthStatus = 'optimal' | 'hypoxic_torpor' | 'lethal_anoxia';
 
 export const HEALTH_STATUSES: readonly HealthStatus[] = ['optimal', 'hypoxic_torpor', 'lethal_anoxia'];

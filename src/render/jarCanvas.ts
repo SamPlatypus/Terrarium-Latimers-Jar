@@ -641,7 +641,7 @@ export function createJarRenderer(canvas: HTMLCanvasElement): JarRenderer {
             : 'resting in the litter'
           : state.healthStatus === 'hypoxic_torpor'
             ? 'curled up in torpor'
-            : 'lying still in lethal anoxia';
+            : 'lying still in an anoxic coma';
       const seal = view.sealed ? 'sealed' : 'open, its cork lifted off';
       const water = hydrologyOf(state.soilWaterMm, state.standingWaterMm);
       const canopy = habitatFor(state).canopyTop;

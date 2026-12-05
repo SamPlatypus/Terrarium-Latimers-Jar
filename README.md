@@ -134,7 +134,7 @@ The public state is the Phase 1 `TerrariumState` plus two Phase 3 fields
 | `detritusGrams` | g dry | 1.0 |
 | `isopodCount` / `springtailCount` | living pill bugs (fewer once any drown) / springtails | 2 / 30 |
 | ★ `headspaceMl` | mL of air over the substrate and any standing water | 1500 |
-| `healthStatus` | `optimal` · `hypoxic_torpor` · `lethal_anoxia` | optimal |
+| `healthStatus` | `optimal` · `hypoxic_torpor` · `lethal_anoxia` (shown as “Anoxic coma”) | optimal |
 
 Two boundary conditions sit beside it in `SimulationParams`: the light level,
 and whether the jar is `sealed` (default `true`).
@@ -186,7 +186,7 @@ Rates per minute, at 20 °C reference (Q₁₀ scaling on the substrate temperat
 - **Decomposition**: 0.12825 % of the detritus per day, limited by drought and
   suffocated by flooding (see below).
 - **Fauna respiration**: 0.2 µmol O₂ h⁻¹ per pill bug and 0.004 per springtail,
-  fed by detritus. It drops to 30 % in torpor and stops in lethal anoxia.
+  fed by detritus. It drops to 30 % in torpor and stops in an anoxic coma.
 - Every aerobic rate carries a normalised Michaelis–Menten O₂ term.
 
 ### Water cycle and dew
@@ -311,7 +311,10 @@ animal):
 | Transition | O₂ |
 | --- | --- |
 | optimal → hypoxic torpor | below 12 % (recovers above 13 %) |
-| → lethal anoxia | below 2 % (eases above 3 %) |
+| → anoxic coma | below 2 % (eases above 3 %) |
+
+An anoxic coma is not death: the animals stop breathing and lie still, and
+recover once O₂ climbs back above 3 %. Only drowning kills a pill bug for good.
 
 ### Numerical scheme and why it conserves
 
@@ -337,7 +340,7 @@ A step of the engine costs about 0.7 µs in a bundled build.
 | Bright (1.8×) | mean ≈ 665 ppm |
 | Window (1×) | **mean ≈ 1000 ppm**, swinging ≈ 625 → 1385 ppm each day |
 | Dim (0.5×) | stressed but stable near 0.76 % |
-| Dark (0×) | slow suffocation: torpor after ~68 days, lethal anoxia after ~190 |
+| Dark (0×) | slow suffocation: torpor after ~68 days, anoxic coma after ~190 |
 
 In window light, moss, detritus and soil water hold steady to within 0.2 % for
 years. Dew builds after dusk, peaks around 0.5 mL before dawn and clears by
@@ -359,8 +362,8 @@ meet, and rafting springtails gather along the water line.
     to rest against the glass (thigmotaxis).
   - **Touch:** a tapped bug rolls into a sphere at once, stays rolled for
     5–10 simulated minutes, then unrolls over about 90 seconds.
-  - **Health:** torpor rolls them up and holds them still; lethal anoxia leaves
-    them on their backs.
+  - **Health:** torpor rolls them up and holds them still; an anoxic coma
+    leaves them on their backs until O₂ recovers.
   - **Floods:** they breathe through pleopodal lungs and cannot breathe under
     water.
     - Once the water table is within 0.8 cm of the surface, they abandon the
@@ -558,9 +561,9 @@ time-lapse does not strobe.
 
 These are deliberate, and candidates for later phases:
 
-- Body masses are fixed: the animals eat exactly what they respire. Lethal
-  anoxia describes conditions rather than killing anyone. A drowned pill bug
-  stops respiring, but its body is not added to the detritus.
+- Body masses are fixed: the animals eat exactly what they respire. An anoxic
+  coma stops their metabolism but kills no one. A drowned pill bug stops
+  respiring, but its body is not added to the detritus.
 - Aerobic metabolism only: no fermentation or methanogenesis. Under water,
   decomposition simply stops rather than turning anaerobic. No CO₂ or O₂
   dissolves in the soil water or the standing water.

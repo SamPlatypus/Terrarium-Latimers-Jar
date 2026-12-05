@@ -247,7 +247,7 @@ describe('light regimes', () => {
     expect(dim).toBeLessThan(20_000);
   });
 
-  it('suffocates a jar kept in the dark: torpor first, then lethal anoxia', () => {
+  it('suffocates a jar kept in the dark: torpor first, then an anoxic coma', () => {
     let s = createInitialState();
     const statuses: HealthStatus[] = [];
     let torporDay = -1;
@@ -314,7 +314,7 @@ describe('health diagnostics', () => {
     expect(nextHealthStatus('hypoxic_torpor', 131_000)).toBe('optimal');
   });
 
-  it('applies hysteresis between torpor and lethal anoxia', () => {
+  it('applies hysteresis between torpor and anoxic coma', () => {
     expect(nextHealthStatus('hypoxic_torpor', 25_000)).toBe('hypoxic_torpor');
     expect(nextHealthStatus('hypoxic_torpor', 19_000)).toBe('lethal_anoxia');
     expect(nextHealthStatus('lethal_anoxia', 25_000)).toBe('lethal_anoxia');

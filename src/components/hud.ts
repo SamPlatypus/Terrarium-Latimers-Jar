@@ -221,7 +221,7 @@ export function healthCopy(state: TerrariumState, drowned = 0): { title: string;
       };
     case 'lethal_anoxia':
       return {
-        title: 'Lethal anoxia',
+        title: 'Anoxic coma',
         detail: `O₂ below ${LETHAL_ANOXIA_ENTER_O2_PPM / 1e4} %. Aerobic life has stopped for ${fauna}.${lost}`,
       };
   }
