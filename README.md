@@ -78,7 +78,7 @@ Optional URL parameters, handy for sharing a moment or for screenshots:
 | `?pour=<mL>` | Pour this much water in as the jar opens (after any `?at`). |
 | `?drawer`, `?loupe` | Start with the drawer open or the loupe on. |
 | `?debug` | Expose a read-only `window.__latimer` handle (used by the browser tests). |
-| `?debug&faunarate=<n>` | Debug only: run the animals at n fauna minutes per second (the browser tests use 20 to see a drowning in seconds). |
+| `?debug&faunarate=<n>` | Debug only: run the animals at n fauna minutes per second (the browser tests use 60 to see a drowning in seconds). |
 
 ## Project layout
 
@@ -370,12 +370,14 @@ meet, and rafting springtails gather along the water line.
     - Under water they struggle along at a third of their pace.
     - Smooth, wet glass gives them grip only up to **4.2 cm** above the soil,
       about three body lengths above the litter.
-    - A pill bug held under water for **30 fauna minutes** drowns, for good. It
-      sinks to the litter on its back, and the engine stops counting its
-      respiration.
+    - A pill bug held under water for **120 fauna minutes** (2 hours) drowns,
+      for good. It sinks to the litter on its back, and the engine stops
+      counting its respiration. The 2 hours is a provisional modelling
+      assumption: terrestrial isopods are thought to survive hours under water,
+      but the exact figure still needs a scientific source.
     - Any breath resets that clock. Once the table has drained 1.5 cm below
       the surface, survivors climb back down.
-    - Because the fauna clock is capped, a drowning takes about 30 real seconds
+    - Because the fauna clock is capped, a drowning takes about 2 real minutes
       at any playback speed: time enough to syphon a pill bug to safety.
 - **Springtails** (*Folsomia candida*, 30):
   - **Movement:** they wander over moss and litter, in the soil pores of the cut
@@ -477,8 +479,9 @@ heap held at about 2.1 MB across five simulated years.
 - **`fauna-flood.test.ts`**
   - Pill bugs evacuate a rising table over the moss mounds and cling above the
     water, never higher than their reach.
-  - They drown after exactly 30 fauna minutes under water and stay drowned
-    after it drains. A breath resets the clock, and survivors climb down.
+  - They are alive after 119 fauna minutes under water, drown at exactly 120,
+    and stay drowned after it drains. A breath resets the clock, after a
+    syphon or by climbing out, and survivors climb down.
   - Springtails raft with their height clamped to the water plane, including
     through hops, and gather into rafts clear of the glass.
   - Soil dwellers climb out of drowned pores and return when the pores drain.

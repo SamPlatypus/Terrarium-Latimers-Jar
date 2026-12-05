@@ -270,6 +270,12 @@ export const SPRINGTAIL_RESPIRATION_UMOL_PER_HOUR = 0.004;
 export const FAUNA_FOOD_HALF_SATURATION_G = 0.05;
 /** Metabolic depression during hypoxic torpor. Aerobic metabolism stops in lethal anoxia. */
 export const TORPOR_METABOLIC_FACTOR = 0.3;
+/**
+ * A pill bug kept under water this long (fauna minutes) drowns, for good.
+ * Provisional modelling assumption: terrestrial isopods are thought to tolerate
+ * submersion for hours, but the exact figure still needs a scientific source.
+ */
+export const ISOPOD_DROWNING_MINUTES = 120;
 
 // ─── Temperature & oxygen sensitivity ────────────────────────────────────────
 

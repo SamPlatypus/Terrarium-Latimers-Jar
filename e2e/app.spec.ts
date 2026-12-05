@@ -309,8 +309,9 @@ test.describe('flooding', () => {
   });
 
   test('pill bugs climb the glass above a flood, and drown in one too deep to escape', async ({ page }) => {
-    // faunarate (debug only) runs the animals 20× faster, so half an hour of fauna time takes 1.5 s.
-    await open(page, 'at=4860&pour=260&speed=10m&faunarate=20');
+    // faunarate (debug only) runs the animals at 60 fauna minutes a second, so the 2-hour drowning
+    // time takes 2 s. The fauna clock never outruns the playback speed, so play at 1 h/s.
+    await open(page, 'at=4860&pour=260&speed=1h&faunarate=60');
     await page.waitForTimeout(2500);
     const climbed = await page.evaluate(() => (window as unknown as { __latimer: Debug }).__latimer.world().isopods);
     for (const iso of climbed) {

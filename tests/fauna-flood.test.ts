@@ -5,12 +5,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   FIELD_CAPACITY_MM,
+  ISOPOD_DROWNING_MINUTES,
   SUBSTRATE_DEPTH_CM,
 } from '../src/simulation/constants';
 import { freeWaterForTableCm } from '../src/simulation/habitat';
 import {
   ISOPOD_CLEARANCE_CM,
-  ISOPOD_DROWNING_MINUTES,
   ISOPOD_GLASS_REACH_CM,
   ISOPOD_HEIGHT_CM,
   MENISCUS_CLEARANCE_CM,
@@ -102,13 +102,23 @@ describe('pill bugs in a flood', () => {
     expect(iso.y).toBeGreaterThan(ISOPOD_GLASS_REACH_CM - 0.03); // …which it has reached
   });
 
-  it(`drown after ${ISOPOD_DROWNING_MINUTES} fauna minutes held under water, and never recover`, () => {
+  it(`are alive after ${ISOPOD_DROWNING_MINUTES - 1} fauna minutes under water, drown at ${ISOPOD_DROWNING_MINUTES}, and never recover`, () => {
     const world = createFauna(2, 0, habitatAt(-5.9), 11);
-    const deep = habitatAt(5.5); // deeper than they can climb
-    run(world, deep, ISOPOD_DROWNING_MINUTES - 0.5);
-    expect(drownedCount(world)).toBe(0);
-    expect(world.isopods.every((iso) => iso.submerged > ISOPOD_DROWNING_MINUTES - 1)).toBe(true);
-    run(world, deep, 1);
+    const deep = habitatAt(5.5); // deeper than they can climb, so they are under from the first step
+    // Sixteenths of a minute add up exactly in binary, so the clock lands on whole minutes.
+    const step = 1 / 16;
+    const underFor = (minutes: number): void => {
+      for (let i = 0; i < minutes / step; i++) updateFauna(world, { habitat: deep, light: 0, health: 'optimal' }, step, step);
+    };
+    underFor(ISOPOD_DROWNING_MINUTES - 1);
+    for (const iso of world.isopods) {
+      expect(iso.submerged).toBe(ISOPOD_DROWNING_MINUTES - 1);
+      expect(iso.mode).not.toBe('drowned');
+    }
+    underFor(1 - step);
+    expect(drownedCount(world)).toBe(0); // a sixteenth of a minute short: still alive
+    underFor(step);
+    expect(world.isopods.every((iso) => iso.submerged === ISOPOD_DROWNING_MINUTES)).toBe(true);
     expect(drownedCount(world)).toBe(2);
     for (const iso of world.isopods) {
       expect(iso.mode).toBe('drowned');
@@ -124,16 +134,31 @@ describe('pill bugs in a flood', () => {
     }
   });
 
-  it('reset the drowning clock at every breath', () => {
+  it('reset the drowning clock whenever they get back above the water: after a syphon, or by climbing', () => {
+    // A syphon: most of the limit under water, a breath, then most of it again.
     const world = createFauna(1, 0, habitatAt(-5.9), 13);
     const iso = world.isopods[0]!;
     const deep = habitatAt(5.5);
-    run(world, deep, 20);
-    expect(iso.submerged).toBeGreaterThan(19);
-    run(world, habitatAt(-3), 2); // the water drops for a moment
+    run(world, deep, ISOPOD_DROWNING_MINUTES - 10);
+    expect(iso.submerged).toBeGreaterThan(ISOPOD_DROWNING_MINUTES - 11);
+    run(world, habitatAt(-3), 2); // syphoned: the water drops below it for a moment
     expect(iso.submerged).toBe(0);
-    run(world, deep, 20);
-    expect(iso.mode).not.toBe('drowned');
+    run(world, deep, ISOPOD_DROWNING_MINUTES - 10);
+    expect(iso.mode).not.toBe('drowned'); // far longer than the limit under water in all, never at a stretch
+
+    // Climbing: a flash flood catches one mid-jar; it struggles to the glass and climbs out.
+    const caught = createFauna(1, 0, habitatAt(-5.9), 5);
+    const bug = caught.isopods[0]!;
+    bug.x = 4.7;
+    let longest = 0;
+    run(caught, habitatAt(2), ISOPOD_DROWNING_MINUTES + 30, 0, () => {
+      longest = Math.max(longest, bug.submerged);
+    });
+    expect(longest).toBeGreaterThan(5); // it really was under water…
+    expect(longest).toBeLessThan(ISOPOD_DROWNING_MINUTES); // …and got out in time
+    expect(bug.submerged).toBe(0);
+    expect(bug.wall).not.toBe(0);
+    expect(bug.mode).not.toBe('drowned');
   });
 
   it('come back down to the litter once the water drains', () => {

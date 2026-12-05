@@ -32,6 +32,7 @@
  * Coordinates are centimetres (see habitat.ts): x from the inner left wall,
  * y up from the soil surface.
  */
+import { ISOPOD_DROWNING_MINUTES } from '../simulation/constants';
 import type { HealthStatus } from '../simulation/engine';
 import { mossSurfaceAt, type Habitat } from './habitat';
 
@@ -60,8 +61,6 @@ export const ISOPOD_ALARM_RADIUS_CM = 0.9;
 export const FLOOD_ALERT_DEPTH_CM = 0.8;
 /** …and climb back down once it has drained this far below the surface again. */
 export const FLOOD_ALL_CLEAR_DEPTH_CM = 1.5;
-/** A pill bug kept under water this long (fauna minutes) drowns. */
-export const ISOPOD_DROWNING_MINUTES = 30;
 /** The highest a pill bug can cling to smooth, wet glass: body centre ≈ 3 body lengths above the litter (cm). */
 export const ISOPOD_GLASS_REACH_CM = 4.2;
 /** Clinging pill bugs hold their body centre this far above the water line (cm). */
