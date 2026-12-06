@@ -111,6 +111,28 @@ export interface Isopod {
 export type SpringtailHome = 'surface' | 'soil' | 'glass';
 export type SpringtailZone = SpringtailHome | 'water';
 
+export const ISOPOD_MODES: readonly IsopodMode[] = [
+  'resting',
+  'walking',
+  'curled',
+  'uncurling',
+  'fleeing',
+  'climbing',
+  'clinging',
+  'descending',
+  'drowned',
+];
+export const SPRINGTAIL_HOMES: readonly SpringtailHome[] = ['surface', 'soil', 'glass'];
+export const SPRINGTAIL_ZONES: readonly SpringtailZone[] = ['surface', 'soil', 'glass', 'water'];
+
+/** Behaviour advances in sub-steps of at most this many fauna minutes. */
+export const FAUNA_SUBSTEP_MINUTES = 0.1;
+
+/** Where springtail number `index` lives: 17 over the moss and litter, 7 in the soil, the rest on the glass. */
+export function springtailHome(index: number): SpringtailHome {
+  return index < 17 ? 'surface' : index < 24 ? 'soil' : 'glass';
+}
+
 export interface Hop {
   readonly x0: number;
   readonly y0: number;
@@ -159,10 +181,19 @@ export interface Ripple {
   readonly strength: number;
 }
 
+/** The state of the world's random generator (mulberry32), so a saved jar continues the same sequence. */
+export interface RngState {
+  readonly seed: number;
+  /** The generator's 32-bit internal state; it advances by one draw at a time. */
+  state: number;
+}
+
 export interface FaunaWorld {
   readonly isopods: Isopod[];
   readonly springtails: Springtail[];
   readonly ripples: Ripple[];
+  readonly rng: RngState;
+  /** Draws the next number from `rng` (0 ≤ x < 1). */
   readonly random: () => number;
   /** Fauna minutes lived so far (drives the surface currents). */
   minutes: number;
@@ -184,11 +215,11 @@ export interface Bounds {
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
+/** mulberry32, drawing from (and advancing) an exposed state rather than a hidden closure variable. */
+function mulberry32(rng: RngState): () => number {
   return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
+    rng.state = (rng.state + 0x6d2b79f5) >>> 0;
+    let t = rng.state;
     t = Math.imul(t ^ (t >>> 15), t | 1);
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
@@ -216,8 +247,11 @@ export function isopodActivity(light: number): number {
   return 1 - smooth(0.06, 0.35, light);
 }
 
+/** How close a pill bug on the ground comes to the glass: its body centre stays this far from a wall (cm). */
+export const ISOPOD_WALL_MARGIN_CM = ISOPOD_LENGTH_CM / 2 + 0.1;
+
 export function isopodBounds(h: Habitat): Bounds {
-  const margin = ISOPOD_LENGTH_CM / 2 + 0.1;
+  const margin = ISOPOD_WALL_MARGIN_CM;
   const y = h.litterTop;
   return { x0: margin, x1: h.width - margin, y0: y, y1: y };
 }
@@ -273,7 +307,8 @@ function addRipple(world: FaunaWorld, x: number, strength: number): void {
 
 /** A reproducible community resting where the Phase 1 scene placed it. */
 export function createFauna(isopodCount: number, springtailCount: number, habitat: Habitat, seed = 0x5eed): FaunaWorld {
-  const random = mulberry32(seed);
+  const rng: RngState = { seed: seed >>> 0, state: seed >>> 0 };
+  const random = mulberry32(rng);
   const isoBounds = isopodBounds(habitat);
   const home = [2.4, 6.9, 4.7, 8.3, 1.2];
   const isopods: Isopod[] = [];
@@ -295,7 +330,7 @@ export function createFauna(isopodCount: number, springtailCount: number, habita
 
   const springtails: Springtail[] = [];
   for (let i = 0; i < springtailCount; i++) {
-    const zone: SpringtailHome = i < 17 ? 'surface' : i < 24 ? 'soil' : 'glass';
+    const zone = springtailHome(i);
     const side: -1 | 1 = i % 2 === 0 ? -1 : 1;
     const b = springtailBounds(zone, side, habitat);
     // A few start beside the first pill bug, where the loupe first looks.
@@ -317,7 +352,7 @@ export function createFauna(isopodCount: number, springtailCount: number, habita
       drift: 0,
     });
   }
-  const world: FaunaWorld = { isopods, springtails, ripples: [], random, minutes: 0 };
+  const world: FaunaWorld = { isopods, springtails, ripples: [], rng, random, minutes: 0 };
   // Anyone already caught by water starts where it would be.
   for (const st of springtails) resolveZone(st, habitat);
   return world;
@@ -415,7 +450,7 @@ export function updateFauna(world: FaunaWorld, env: FaunaEnvironment, minutes: n
   for (const st of world.springtails) if (st.hop) advanceHop(world, st, seconds, env.habitat);
   let remaining = Math.max(0, minutes);
   while (remaining > 1e-9) {
-    const dt = Math.min(0.1, remaining);
+    const dt = Math.min(FAUNA_SUBSTEP_MINUTES, remaining);
     world.minutes += dt;
     for (const iso of world.isopods) behaveIsopod(world, iso, env, dt);
     separateIsopods(world, env.habitat);
@@ -888,4 +923,39 @@ export function drownedCount(world: FaunaWorld): number {
   let n = 0;
   for (const iso of world.isopods) if (iso.mode === 'drowned') n++;
   return n;
+}
+
+// ─── Saving and restoring ────────────────────────────────────────────────────
+
+/** Everything about the community that a saved jar needs to continue exactly. Plain data. */
+export interface FaunaSnapshot {
+  readonly seed: number;
+  readonly rngState: number;
+  readonly clockMinutes: number;
+  readonly isopods: readonly Isopod[];
+  readonly springtails: readonly Springtail[];
+}
+
+/** A deep, plain-data copy of the world (ripples are left out: they are real-time decoration). */
+export function snapshotFauna(world: FaunaWorld): FaunaSnapshot {
+  return {
+    seed: world.rng.seed,
+    rngState: world.rng.state,
+    clockMinutes: world.minutes,
+    isopods: world.isopods.map((iso) => ({ ...iso })),
+    springtails: world.springtails.map((st) => ({ ...st, hop: st.hop ? { ...st.hop } : null })),
+  };
+}
+
+/** Rebuild a live world from a snapshot, its random generator resuming exactly where it stopped. */
+export function restoreFauna(snapshot: FaunaSnapshot): FaunaWorld {
+  const rng: RngState = { seed: snapshot.seed, state: snapshot.rngState };
+  return {
+    isopods: snapshot.isopods.map((iso) => ({ ...iso })),
+    springtails: snapshot.springtails.map((st) => ({ ...st, hop: st.hop ? { ...st.hop } : null })),
+    ripples: [],
+    rng,
+    random: mulberry32(rng),
+    minutes: snapshot.clockMinutes,
+  };
 }

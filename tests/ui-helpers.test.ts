@@ -102,12 +102,21 @@ describe('HUD formatting', () => {
     expect(formatFixed(-1.5, 1)).toBe('-1.5');
   });
 
-  it('names the fauna in every health status', () => {
-    for (const o2Ppm of [209_500, 100_000, 10_000]) {
+  it('names the fauna while they are active or in torpor', () => {
+    for (const o2Ppm of [209_500, 100_000]) {
       const copy = healthCopy(createInitialState({ o2Ppm }));
       expect(copy.detail).toContain('2 pill bugs');
       expect(copy.detail).toContain('30 springtails');
     }
-    expect(healthCopy(createInitialState({ o2Ppm: 10_000 })).title).toBe('Anoxic coma');
+  });
+
+  it('says the animals in an anoxic coma can recover if oxygen returns', () => {
+    const copy = healthCopy(createInitialState({ o2Ppm: 10_000 }));
+    expect(copy.title).toBe('Anoxic coma');
+    expect(copy.detail).toBe('O₂ below 2 %. The animals are in an anoxic coma. They can recover if oxygen returns.');
+    expect(copy.detail).not.toContain('Aerobic life has stopped');
+    expect(healthCopy(createInitialState({ o2Ppm: 10_000 }), 1).detail).toBe(
+      'O₂ below 2 %. The animals are in an anoxic coma. They can recover if oxygen returns. A pill bug has drowned.',
+    );
   });
 });

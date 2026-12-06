@@ -992,6 +992,210 @@ p {
   color: var(--warn);
 }
 
+/* Saves: the jar's name, three slots, export and import */
+.saves {
+  gap: 8px;
+}
+
+.field {
+  display: grid;
+  gap: 4px;
+}
+
+.field-label {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.field-input {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--segment-on);
+  color: var(--ink);
+  /* 16 px, so phones do not zoom in when it takes the focus. */
+  font: 400 var(--text-lg) / 1.25 var(--font-ui);
+}
+
+.field-input::placeholder {
+  color: var(--ink-soft);
+}
+
+.field-input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.slot-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.slot {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+}
+
+.slot-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.slot-number {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--rule);
+  border-radius: 50%;
+  color: var(--ink-soft);
+  font: 600 var(--text-sm) / 1 var(--font-data);
+}
+
+.slot[data-kind="saved"] .slot-number {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.slot[data-kind="damaged"] .slot-number {
+  border-color: var(--crit);
+  background: var(--crit-soft);
+  color: var(--crit);
+}
+
+.slot-text {
+  display: grid;
+  min-width: 0;
+}
+
+.slot-name {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.slot-meta {
+  font-size: var(--text-xs);
+  color: var(--ink-soft);
+}
+
+.slot[data-kind="damaged"] .slot-meta {
+  color: var(--crit);
+}
+
+.slot-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.slot-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  padding-inline: 8px;
+}
+
+.btn-quiet {
+  color: var(--ink-soft);
+}
+
+.btn-strong,
+.btn-strong:hover {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.slot[data-asking="delete"] .btn-strong {
+  border-color: var(--crit);
+  background: var(--crit);
+  color: var(--panel);
+}
+
+.slot-confirm {
+  display: grid;
+  gap: 8px;
+}
+
+.slot-question {
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.save-status {
+  font-size: var(--text-sm);
+  color: var(--ok);
+}
+
+.save-status:empty {
+  display: none;
+}
+
+.save-status[data-tone="problem"] {
+  color: var(--crit);
+}
+
+#autosave-note[data-tone="problem"],
+#storage-note {
+  color: var(--warn);
+}
+
+/* Shown once, under the top controls, when the autosave could not be opened. */
+.save-notice {
+  position: fixed;
+  z-index: 15;
+  top: var(--top-zone);
+  left: var(--gutter-left);
+  right: var(--gutter-right);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 460px;
+  margin-inline: auto;
+  padding: 10px 10px 10px 14px;
+  border: 1px solid var(--float-border);
+  border-left: 4px solid var(--warn);
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  font-size: var(--text-sm);
+}
+
+.save-notice-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--warn);
+}
+
+.save-notice-icon svg {
+  width: 22px;
+  height: 22px;
+  fill: currentColor;
+}
+
+.save-notice-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.save-notice .btn {
+  flex: none;
+  min-width: 64px;
+}
+
 .noscript {
   padding: 24px var(--gutter-right) 24px var(--gutter-left);
 }

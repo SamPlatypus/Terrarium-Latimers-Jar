@@ -266,6 +266,10 @@ test.describe('health', () => {
   test('calls oxygen below 2 % an anoxic coma, in the drawer and to screen readers', async ({ page }) => {
     await open(page, 'paused&drawer&light=dark&at=360000'); // 250 days in a dark closet
     await expect(page.locator('.health-title')).toHaveText('Anoxic coma');
+    await expect(page.locator('.health-detail')).toHaveText(
+      'O₂ below 2 %. The animals are in an anoxic coma. They can recover if oxygen returns.',
+    );
+    await expect(page.locator('.health')).not.toContainText('Aerobic life has stopped');
     await expect(page.locator('#jar')).toHaveAttribute('aria-label', /lying still in an anoxic coma/);
   });
 });

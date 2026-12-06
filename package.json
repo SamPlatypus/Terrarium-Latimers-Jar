@@ -1,6 +1,6 @@
 {
   "name": "latimers-jar",
-  "version": "0.1.0",
+  "version": "0.4.0",
   "description": "Latimer's Jar \u2014 a fully offline sealed-terrarium micro-ecosystem simulator (Phase 1: mass-conserving engine + static cutaway scene).",
   "private": true,
   "type": "module",

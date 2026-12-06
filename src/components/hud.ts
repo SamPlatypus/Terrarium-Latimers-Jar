@@ -5,8 +5,8 @@
  *  - the top overlay: the name, the Loupe toggle and the Telemetry toggle;
  *  - the playback pill: play/pause, the clock and the speed;
  *  - the drawer: health, trend sparklines, pools, water (pour, syphon and
- *    the water table), light, jar controls (unseal, step, reset) and the
- *    conservation ledger;
+ *    the water table), light, jar controls (unseal, step, reset), saves
+ *    (built by savesPanel.ts) and the conservation ledger;
  *  - a scrim that closes the drawer when tapped.
  * The HUD owns no simulation state: it renders a view model and reports intent.
  */
@@ -34,6 +34,7 @@ import {
   type TerrariumState,
 } from '../simulation/engine';
 import { SPEED_PRESETS, type SpeedPreset } from '../playback';
+import { el, icon, setAttr, setText, type Child } from './dom';
 import { createTrendsPanel, type TelemetryHistory, type TrendsPanel } from './sparklines';
 
 // ─── View model & callbacks ──────────────────────────────────────────────────
@@ -79,6 +80,12 @@ export interface HudCallbacks {
   onToggleLoupe(): void;
 }
 
+/** Sections other components build for the drawer. */
+export interface HudExtras {
+  /** Saves: the jar's name, the save slots, export and import (savesPanel.ts). */
+  readonly saves?: HTMLElement;
+}
+
 export interface HudRegions {
   readonly app: HTMLElement;
   readonly top: HTMLElement;
@@ -98,30 +105,7 @@ export interface Hud {
   readonly trends: TrendsPanel;
 }
 
-// ─── Tiny DOM helpers ────────────────────────────────────────────────────────
-
-type Child = Node | string | null | undefined | false;
-type Attrs = Record<string, string | number | boolean | undefined>;
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Attrs = {}, ...children: Child[]): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  for (const [name, value] of Object.entries(attrs)) {
-    if (value === undefined || value === false) continue;
-    node.setAttribute(name, value === true ? '' : String(value));
-  }
-  for (const child of children) {
-    if (child === null || child === undefined || child === false) continue;
-    node.append(child);
-  }
-  return node;
-}
-
-/** Static, trusted SVG markup for icons. */
-function icon(paths: string, className = 'icon'): HTMLSpanElement {
-  const span = el('span', { class: className, 'aria-hidden': 'true' });
-  span.innerHTML = `<svg viewBox="0 0 24 24" focusable="false">${paths}</svg>`;
-  return span;
-}
+// ─── Icons ───────────────────────────────────────────────────────────────────
 
 const ICONS = {
   play: '<path d="M8 5.5v13l10.5-6.5z"/>',
@@ -143,14 +127,6 @@ const ICONS = {
     '<path d="M6 3h12v2.2c0 2.7-1.9 4.6-4.2 6.8 2.3 2.2 4.2 4.1 4.2 6.8V21H6v-2.2c0-2.7 1.9-4.6 4.2-6.8C7.9 9.8 6 7.9 6 5.2z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M9 19.2h6c-.3-1.2-1.4-2.3-3-3.7-1.6 1.4-2.7 2.5-3 3.7z"/>',
 };
 
-/** Write text only when it changed, so 10 Hz updates stay cheap. */
-function setText(node: Node, text: string): void {
-  if (node.textContent !== text) node.textContent = text;
-}
-
-function setAttr(node: Element, name: string, value: string): void {
-  if (node.getAttribute(name) !== value) node.setAttribute(name, value);
-}
 
 // ─── Formatting ──────────────────────────────────────────────────────────────
 
@@ -222,7 +198,7 @@ export function healthCopy(state: TerrariumState, drowned = 0): { title: string;
     case 'lethal_anoxia':
       return {
         title: 'Anoxic coma',
-        detail: `O₂ below ${LETHAL_ANOXIA_ENTER_O2_PPM / 1e4} %. Aerobic life has stopped for ${fauna}.${lost}`,
+        detail: `O₂ below ${LETHAL_ANOXIA_ENTER_O2_PPM / 1e4} %. The animals are in an anoxic coma. They can recover if oxygen returns.${lost}`,
       };
   }
 }
@@ -377,7 +353,7 @@ function group(title: string, columns: number, rows: Child[], ...after: Child[])
 
 // ─── The HUD ─────────────────────────────────────────────────────────────────
 
-export function createHud(regions: HudRegions, callbacks: HudCallbacks, history: TelemetryHistory): Hud {
+export function createHud(regions: HudRegions, callbacks: HudCallbacks, history: TelemetryHistory, extras: HudExtras = {}): Hud {
   // ── Top overlay ──
   const statusDot = el('span', { class: 'fab-dot', 'data-status': 'optimal', 'aria-hidden': 'true' });
   const loupeButton = el(
@@ -552,6 +528,7 @@ export function createHud(regions: HudRegions, callbacks: HudCallbacks, history:
         el('div', { class: 'control-row' }, stepButton, resetButton),
         speedNote,
       ),
+      extras.saves,
       group('Conserved totals', 3, [carbon.root, water.root, gasSum.root], exchange, ledgerNote),
     ),
   );

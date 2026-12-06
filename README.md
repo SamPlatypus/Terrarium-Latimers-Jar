@@ -23,6 +23,12 @@ biomass.
     stalls under water;
   - pill bugs that flee up the glass and can drown;
   - springtails that raft on the surface film.
+- **Phase 4a** keeps jars:
+  - an **autosave** that reopens the jar where you left it;
+  - three named **save slots** in the drawer;
+  - **Export** and **Import** of versioned `.jar.json` files;
+  - one strict validator that every saved jar passes through, whatever its
+    source.
 
 | Desktop: loupe and telemetry drawer | Phone, dark theme: loupe on a pill bug |
 | --- | --- |
@@ -37,15 +43,15 @@ biomass.
 ```bash
 npm install          # dev tooling only: TypeScript, Vite, Vitest, Playwright
 npm run dev          # local dev server with hot reload
-npm test             # 186 unit tests, including the conservation proofs
+npm test             # 261 unit tests, including the conservation proofs
 npm run build        # type-check, then build dist/
-npm run test:e2e     # build, then 28 browser checks on phone and desktop
+npm run test:e2e     # build, then 50 browser checks on phone and desktop
 npm run check        # type-check + unit tests + build
 ```
 
 The browser checks need Playwright's Chromium once: `npx playwright install chromium`.
 
-`npm run build` produces a **single self-contained `dist/index.html`** (~107 kB),
+`npm run build` produces a **single self-contained `dist/index.html`** (~139 kB),
 with all script and styles inlined and no fonts, CDNs or network calls. It works:
 
 - **from disk**: open `dist/index.html` straight from a file manager (`file://`);
@@ -65,8 +71,12 @@ with all script and styles inlined and no fonts, CDNs or network calls. It works
 | Scatter springtails | Tap near them (with the loupe off), on land or on the water | |
 | Pour or syphon 50 mL | **Pour 50 mL** and **Syphon 50 mL** in the drawer under **Water** | |
 | Advance an hour, reset, unseal, light | In the drawer under **Jar** and **Light** | <kbd>→</kbd> advances an hour |
+| Name, save, load, export, import | In the drawer under **Saves** (see [Saves](#saves)) | <kbd>Esc</kbd> answers “no” to a question in a slot |
 
-Optional URL parameters, handy for sharing a moment or for screenshots:
+Optional URL parameters, handy for sharing a moment or for screenshots. A page
+opened with `?at`, `?open`, `?pour` or `?light` shows the jar it describes and
+leaves the jar autosaved in the browser alone: it neither reopens it nor
+overwrites it.
 
 | Parameter | Effect |
 | --- | --- |
@@ -91,7 +101,14 @@ src/
   render/fauna.ts           Pill bug and springtail agents (pure, DOM-free)
   render/habitat.ts         Moss-cushion layout and the habitat the animals see, in centimetres
   components/hud.ts         Floating controls, playback pill and telemetry drawer
+  components/savesPanel.ts  The drawer's Saves section and the damaged-autosave notice
   components/sparklines.ts  Ring buffers, sampled history and sparkline canvases
+  components/dom.ts         Tiny DOM helpers (text is only ever set as text)
+  save/schema.ts            The .jar.json header, schema versions and migrations
+  save/jarFile.ts           Capture and serialise a jar; the one validator (pure, DOM-free)
+  save/storage.ts           Autosave and save slots in localStorage, written atomically
+  save/session.ts           Launch, all-or-nothing loads, export, the autosave timer
+  save/fileTransfer.ts      Share sheet or download for an exported file
   playback.ts               Real-time pacing for the fixed-step engine
   main.ts                   Wires state → engine → fauna → renderer + HUD
   styles.css                Themed, mobile-first immersive layout
@@ -428,9 +445,181 @@ heap held at about 2.1 MB across five simulated years.
 - **Reading values:** hover, drag or use the arrow keys on a chart to read any
   sample.
 
+## Saves
+
+A jar can be kept three ways, all in one format:
+
+- **The autosave.** While the jar changes, it is written to the browser's
+  `localStorage` every 30 real seconds, and again whenever the page is hidden
+  or left (`visibilitychange`, `pagehide`). A jar standing still is not
+  written again. At launch the autosave reopens, through the same validator
+  as a file, and carries on the way a fresh jar starts (playing, unless
+  `?paused` or reduced motion).
+- **Three save slots**, in the drawer under **Saves**. Each shows its name,
+  the simulated day and when it was saved. Saving over a slot, loading one
+  over the running jar and deleting one each ask first, in the slot's own row:
+  **Cancel** takes the focus, and <kbd>Esc</kbd> also answers no.
+- **Export and Import.** **Export** writes `<name>.jar.json`, through the share
+  sheet where the browser can share files and as a download otherwise.
+  **Import** opens one. Both work offline and from `file://`.
+
+Loading a slot or importing a file pauses the jar. Every button in **Saves**
+is at least 44 × 44 px.
+
+### The format
+
+```json
+{
+  "format": "latimers-jar",
+  "schemaVersion": 1,
+  "appVersion": "0.4.0",
+  "createdAt": "2026-12-06T10:42:00.000Z",
+  "name": "Kitchen jar",
+  "state": {
+    "simTimeMinutes": 31080,
+    "placement": "window",
+    "seal": "sealed",
+    "pools": { "co2Ppm": 762.6, "o2Ppm": 209737.4, "relativeHumidity": 100, "soilWaterMm": 32.0,
+               "condensedWaterMl": 0.07, "mossBiomassGrams": 3.002, "detritusGrams": 1.000 },
+    "water": { "standingWaterMm": 0, "tableCm": 1.12, "soilPoreSaturation": 0.74 },
+    "headspaceMl": 1500,
+    "healthMemory": "optimal",
+    "ledger": { "reference": { … }, "boundary": { … }, "pouredMl": 0, "syphonedMl": 0 },
+    "fauna": { "seed": 24301, "rngState": 2559981998, "clockMinutes": 1533.0,
+               "isopods": [ … 2 … ], "springtails": [ … 30 … ] }
+  }
+}
+```
+
+This is a real jar on day 22, with its values rounded. A real file keeps
+every digit and is about 9 kB, or 15 kB as an indented export.
+
+- **Pools are stored in the engine's own units.** Gases stay mole fractions
+  of the headspace rather than µmol, because converting there and back is not
+  exact in floating point, while JSON keeps every double exactly. Loading a
+  save and running N steps therefore gives a state identical, bit for bit, to
+  the original jar running the same N steps. The tests check this for sealed,
+  open, flooded, mid-drowning, drowned, mid-hop and anoxic jars, through
+  pours, syphons and the cork.
+- **The ledger** is the conserved totals the jar was set up with, everything
+  that has crossed its boundary since, and the water poured and syphoned.
+- **Every animal is stored whole**: position, facing, the wall it clings to,
+  behaviour and timers, its drowning clock (`submerged`), its fixed walking
+  speed, and any springtail hop in flight. So is the state of the fauna's
+  32-bit random generator (`rngState`), so their next moves come out the same.
+- **Versions.** `schemaVersion` and the migrations live together in
+  `src/save/schema.ts`. A version 2 would add `MIGRATIONS[1]`. Migrations run
+  in order, oldest first, before validation, so the validator only ever sees
+  the current schema.
+
+Readings the app can work out again are not trusted from the file:
+
+- The day/night phase follows from the time.
+- The living pill bug count follows from the census: a drowned animal no longer
+  breathes.
+- The ppm and % readouts follow from the pools.
+- `tableCm` and `soilPoreSaturation` are written for people reading the file,
+  and only checked on load.
+
+Two values look derived but are not, and are kept and checked instead:
+
+- **`headspaceMl`.** The engine measures the air space only when water moves
+  through the neck or the cork moves. In an open, flooded jar the room takes
+  water in between, so the air space can trail the geometry by as much as
+  the standing water lost since: up to about 425 mL when a 6 cm flood dries.
+  Recomputing it on load would change the gas amounts, break the ledger, and
+  break bit-for-bit continuation. It is checked against the geometry instead
+  (below).
+- **`healthMemory`.** Inside the 2–3 % and 12–13 % O₂ bands, health depends
+  on history (hysteresis), so O₂ alone cannot give it back. The memory is
+  kept, and refused if it is healthier than O₂ allows. It can be worse for a
+  moment: a syphon or the cork lets room air in, and the engine re-evaluates
+  health only at its next step. Keeping the memory as it was makes a reloaded
+  jar take exactly that step.
+
+Left out of a save, and rebuilt on load:
+
+| Left out | Why | After a load |
+| --- | --- | --- |
+| The 24 h and 7 d sparklines | A view of the past, not state; full, they would add about 26 kB, three times the rest of the save | Start empty and refill as the jar runs |
+| The CO₂ trend arrow | The rate over the last step | Blank until the next step |
+| Ripples on the water | Real-time decoration that fades within 2.4 s | None |
+| Eased display values (the water rising after a pour, smoothed light and dew) | Presentation only | Shown at their true values at once |
+| Playback speed and play/pause | Preferences, not the jar | A load pauses; speed is kept |
+| Drawer, loupe and scroll positions | Interface state | Unchanged |
+
+### The validator
+
+`jarValidator.read` in `src/save/jarFile.ts` is the only way in, for files,
+slots and the autosave alike. It treats every source as untrusted, the app's
+own `localStorage` included, never throws, and never touches the running jar:
+
+1. **Size.** Anything over 1 MB (UTF-8 bytes) is refused. An imported file's
+   size is checked before a byte of it is read.
+2. **Parse.** Invalid JSON gets a friendly message. `__proto__`,
+   `constructor` and `prototype` keys are dropped at every depth as the JSON
+   is parsed.
+3. **Header.** `format` must be exactly `"latimers-jar"`, and
+   `schemaVersion` a known integer. A newer version is refused as “made by a
+   newer version of the app”.
+4. **Migrate**, then validate.
+5. **Copy.** Known fields are copied one by one into freshly built objects;
+   the parsed object is never spread or assigned, and only own properties are
+   read. Numbers must be finite numbers: not numeric strings like `"12.5"`,
+   not NaN, not `1e999`. Placement, cork, health and every animal state must
+   be known values. Lists must have their exact length, and every field must
+   be present.
+6. **Ranges.** Every value must be one the engine can produce: no negative
+   pools or time, humidity ≤ 100 %, positions inside the jar, timers and
+   drowning clocks within their limits. **Nothing is ever clamped**, because
+   nudging one value would break conservation; the file is refused instead.
+7. **Cross-checks.**
+   - The engine's own state invariants hold.
+   - The water table and pore saturation match the water (to 1e-9).
+   - The headspace matches the jar less the substrate less the standing
+     water, to ±15 mL. Sealed jars stay within 2.5 mL over ten simulated
+     years. An open jar may trail the geometry but never exceed it.
+   - The census holds exactly 2 pill bugs and 30 springtails, living plus
+     drowned, in order. Each springtail's home and wall side are fixed by its
+     place in the list.
+   - A living pill bug's drowning clock is under 120 minutes. A drowned one's
+     timer and curl are 0, and its clock stopped at the limit.
+   - The health memory is never healthier than O₂ allows.
+   - The ledger agrees with the pools. The C, H, O, CO₂ + O₂ and mass totals,
+     net of the boundary flux, must be within 1e-9 relative, plus 1e-10 per
+     simulated year: the engine's rounding drifts by about 4e-12 a year. The
+     liquid water booked through the neck must equal what was poured less
+     what was syphoned.
+
+A refused save changes nothing. People see one short sentence (“This jar file
+looks damaged and couldn’t be opened.”, “This file is too big to be a jar
+file.”, “This file isn’t a Latimer’s Jar save.”, “This jar was made by a
+newer version of the app. Update the app to open it.”). The technical detail
+goes to the console only.
+
+### Writing, loading and the damaged autosave
+
+- **Writes are atomic.** A save is serialised, read back through the
+  validator, and only then stored, with one `setItem`. A write the browser
+  refuses, for lack of room for example, leaves the previous save exactly as
+  it was. A jar that would not read back is never stored.
+- **Loads are all or nothing.** A slot or file is validated in full and the
+  new jar's objects are built first. Only then is playback paused and the jar
+  swapped in, in one step.
+- **A damaged autosave is moved, not deleted.** If the autosave fails
+  validation at launch, it is copied to `latimers-jar:autosave-unreadable`
+  and then cleared. A fresh jar starts, with a one-time notice. If the browser
+  has no room even for that copy, the autosave stays where it is, and autosave
+  is switched off for the session so it is never overwritten.
+- **Names** are trimmed, line breaks become spaces, and control and
+  bidirectional-override characters are removed. They are capped at 40
+  characters and only ever shown as text. A file name keeps only `[a-z0-9-_]`
+  of the folded name (`Sam’s Café jar!` → `sams-cafe-jar.jar.json`), with
+  `jar` when nothing is left.
+
 ## Verification
 
-`npm test` runs eleven suites (186 tests):
+`npm test` runs fourteen suites (261 tests):
 
 - **`conservation.test.ts`**
   - Every reaction balances C, H, O and mass, and is equimolar in CO₂/O₂.
@@ -491,9 +680,39 @@ heap held at about 2.1 MB across five simulated years.
 - **`sparklines.test.ts`**: ring buffers never grow, sampling lands on exact
   boundaries for multi-year runs, the day draws as a smooth wave, auto-scaling
   excludes references, and the interpolation is monotone.
+- **`save-roundtrip.test.ts`**: saving and loading changes nothing. Pools,
+  ledger, every animal and the random generator come back bit for bit. A
+  loaded jar then runs identically to the original through pours, syphons, the
+  cork and taps. This holds for fresh, sealed, open, flooded, mid-drowning,
+  drowned, mid-hop and anoxic jars, and for a save taken between a syphon and
+  the next step.
+- **`save-validator.test.ts`**
+  - It refuses an unknown format, a newer or unknown schemaVersion, oversize
+    text and files (without parsing or reading them), and invalid JSON.
+  - It refuses a missing field at any of the 400-plus paths in a save, and a
+    wrong type at any of them: numeric strings, NaN and `1e999`. It refuses
+    unknown enum values.
+  - It refuses negative pools and time, out-of-range timers and positions,
+    and values that would need clamping.
+  - It refuses headspace, water, census, drowning-clock, health and ledger
+    mismatches.
+  - Prototype keys at any depth are ignored and pollute nothing.
+  - Names and file names are cleaned.
+  - Migrations run before validation (a v0 → v1 stub), and their output is
+    still validated.
+- **`save-storage.test.ts`**
+  - The autosave reopens at launch.
+  - A corrupt one is moved to the backup key, with a fresh jar and the notice
+    raised once. With no room to move it, it is kept and autosave is held.
+  - Writes are atomic.
+  - The autosave timer runs every 30 s only while the jar changes.
+  - Slots save, list, load, overwrite and delete.
+  - A failed import or a damaged slot leaves the running jar byte-identical
+    and playing.
+  - A spy shows file, slot and autosave all read through the same validator.
 - **`constants.test.ts`**, **`playback.test.ts`** and **`ui-helpers.test.ts`**:
   conversions, pacing and anti-strobe smoothing, and layout, loupe and HUD
-  formatting.
+  formatting, including the anoxic-coma wording.
 
 `npm run test:e2e` drives the built single file in Chromium at phone
 (390 × 844, touch) and desktop (1440 × 900) sizes:
@@ -512,6 +731,18 @@ heap held at about 2.1 MB across five simulated years.
 - pill bugs climbing the glass, then drowning in a deluge deeper than their
   reach, with the engine's living count falling to 0;
 - springtails springing off the water when tapped and landing back on it;
+- the health card's anoxic-coma wording;
+- **saves**:
+  - export then import restoring the jar in the UI;
+  - the three slots saving, loading and deleting with their confirmations,
+    touch-sized, with no sideways overflow;
+  - names shown as text, never markup;
+  - the autosave surviving a reload, and written every 30 s on a fake clock;
+  - a corrupt autosave giving the notice and a fresh jar;
+  - invalid files getting friendly messages while the jar stays byte-identical
+    and keeps running;
+  - all of it offline from `file://`;
+  - a shared `?at` page leaving the autosave alone;
 - at least 30 fps with the fauna moving, and again in a flood.
 
 Measured in headless (software-rendered) Chromium, the app holds about 60 fps

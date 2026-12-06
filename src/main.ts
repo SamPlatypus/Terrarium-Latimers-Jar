@@ -6,10 +6,13 @@
  * sampling grid, applies disturbances (unsealing, pouring, syphoning), runs
  * the fauna — feeding drownings back into the state — routes pointer input
  * (loupe drags versus taps on animals) and hands read-only views to the
- * renderer and the HUD.
+ * renderer and the HUD. Saved jars (the autosave, three slots, exported
+ * files) come and go only through src/save: a load is validated in full
+ * before installJar swaps it in, in one step.
  */
 import './styles.css';
 import { createHud } from './components/hud';
+import { createSavesPanel, showSaveNotice } from './components/savesPanel';
 import { TelemetryHistory } from './components/sparklines';
 import {
   DEFAULT_SPEED_ID,
@@ -64,6 +67,10 @@ import {
   type TerrariumState,
 } from './simulation/engine';
 import { hydrologyOf, splitBedWater } from './simulation/habitat';
+import { captureJar, serializeJar, type LiveJar } from './save/jarFile';
+import { deliverFile } from './save/fileTransfer';
+import { Autosaver, exportJar, importFile, loadSlot, saveToSlot, startup, type JarHost, type Startup } from './save/session';
+import { STORAGE_MESSAGES, browserStorage, deleteSlot, listSlots, type WriteResult } from './save/storage';
 
 /** Wall-clock budget for simulation work in one frame; the rest is dropped. */
 const FRAME_BUDGET_MS = 8;
@@ -72,6 +79,29 @@ const HUD_INTERVAL_MS = 100;
 const TOUCH_RADIUS_PX = 22;
 /** Springtails within this distance of a tap jump (CSS px). */
 const SCATTER_RADIUS_PX = 44;
+/**
+ * Address parameters that describe a jar to show (for sharing a moment). Such
+ * a page opens that jar instead of the autosave, and never overwrites it.
+ */
+const SHARED_VIEW_PARAMS = ['at', 'pour', 'open', 'light'] as const;
+
+/** “Kitchen jar”, in messages. */
+const quoted = (name: string): string => `“${name}”`;
+
+/** The one-time notice when the autosave could not be opened. */
+function noticeText(start: Startup): string {
+  const kept = start.backedUp ? 'The old save was kept in this browser, just in case.' : 'Autosave is off for now, so the old save isn’t lost.';
+  return start.notice?.problem === 'newer'
+    ? `Your saved jar was made by a newer version of the app, so a fresh jar has started. ${kept}`
+    : `Your saved jar looked damaged, so a fresh jar has started. ${kept}`;
+}
+
+const AUTOSAVE_NOTES: Readonly<Record<Startup['autosave'], string>> = {
+  on: 'Your jar is saved in this browser every 30 seconds while it runs, and whenever you leave.',
+  unavailable: 'Autosave is off: this browser isn’t letting the app save here.',
+  held: 'Autosave is off for now, so the damaged save isn’t lost.',
+  shared: 'Autosave is off for this shared jar, so the jar saved in this browser stays as it was.',
+};
 
 const clamp = (x: number, lo: number, hi: number): number => (x < lo ? lo : x > hi ? hi : x);
 
@@ -96,26 +126,36 @@ function boot(): void {
   const query = new URLSearchParams(location.search);
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+  // ── The jar to open: the autosave (validated like any file), or a fresh one ──
+  const storage = browserStorage();
+  const start = startup(storage, SHARED_VIEW_PARAMS.some((key) => query.has(key)));
+  const restored = start.live;
+  let jarName = start.name;
+
   // ── Simulation state ──
-  let lightName: LightLevelName = isLightName(query.get('light')) ? (query.get('light') as LightLevelName) : 'window';
-  let params: SimulationParams = { lightLevel: LIGHT_LEVELS[lightName], sealed: !query.has('open') };
+  let lightName: LightLevelName = restored
+    ? restored.placement
+    : isLightName(query.get('light'))
+      ? (query.get('light') as LightLevelName)
+      : 'window';
+  let params: SimulationParams = { lightLevel: LIGHT_LEVELS[lightName], sealed: restored ? restored.sealed : !query.has('open') };
   let speed: SpeedPreset = speedById(query.get('speed') ?? DEFAULT_SPEED_ID);
   let playing = !(query.has('paused') || reducedMotion);
-  let state: TerrariumState = createInitialState();
-  let sealedLedger: MassLedger = massLedger(state);
+  let state: TerrariumState = restored ? restored.state : createInitialState();
+  let sealedLedger: MassLedger = restored ? restored.reference : massLedger(state);
   /** Everything that has crossed the open neck since the jar was (re)set. */
-  let boundary: StepFluxes = zeroFluxes();
+  let boundary: StepFluxes = restored ? restored.boundary : zeroFluxes();
   let trend: number | null = null;
   let achievedSpeedRatio = 1;
   /** Water poured in and syphoned out since the jar was (re)set (mL). */
-  let pouredMl = 0;
-  let syphonedMl = 0;
+  let pouredMl = restored ? restored.pouredMl : 0;
+  let syphonedMl = restored ? restored.syphonedMl : 0;
   /** Set by a pour or syphon so the drawn water level eases to the new one; the simulation's own drift never is. */
   let waterEasing = false;
   const history = new TelemetryHistory();
   history.record(state);
-  let world: FaunaWorld = createFauna(state.isopodCount, state.springtailCount, habitatFor(state));
-  let drowned = 0;
+  let world: FaunaWorld = restored ? restored.world : createFauna(state.isopodCount, state.springtailCount, habitatFor(state));
+  let drowned = drownedCount(world);
   // Debug only: run the fauna faster than the legible cap, so browser tests need not wait.
   const faunaRate = query.has('debug') && Number(query.get('faunarate')) > 0 ? Number(query.get('faunarate')) : FAUNA_MAX_MINUTES_PER_SECOND;
 
@@ -227,6 +267,41 @@ function boot(): void {
     hudDirty = true;
     lastHudAt = -Infinity;
   };
+  const saves = createSavesPanel({
+    onRename(name) {
+      jarName = name;
+      autosaver.markChanged();
+    },
+    onSaveSlot(slot) {
+      if (!storage) return;
+      reportWrite(saveToSlot(host, storage, slot), (name) => `Saved ${quoted(name)} to slot ${slot}.`);
+      refreshSlots();
+    },
+    onLoadSlot(slot) {
+      if (!storage) return;
+      const result = loadSlot(host, storage, slot);
+      if (result.ok) {
+        saves.setStatus(`Loaded ${quoted(result.name)} from slot ${slot}. It’s paused: press play to carry on.`);
+      } else {
+        console.warn(`[saves] ${result.detail}`);
+        saves.setStatus(result.message, 'problem');
+      }
+      refreshSlots();
+    },
+    onDeleteSlot(slot) {
+      if (!storage) return;
+      if (deleteSlot(storage, slot)) saves.setStatus(`Slot ${slot} is empty now.`);
+      else saves.setStatus(STORAGE_MESSAGES.unavailable, 'problem');
+      refreshSlots();
+    },
+    onExport() {
+      void exportCurrentJar();
+    },
+    onImport(file) {
+      void importChosenFile(file);
+    },
+  });
+  saves.setName(jarName);
   const hud = createHud(
     { app, top, pill, drawer, scrim },
     {
@@ -239,6 +314,7 @@ function boot(): void {
       },
       onStepHour: stepHour,
       onReset() {
+        autosaver.markChanged();
         state = createInitialState();
         params = { ...params, sealed: true };
         sealedLedger = massLedger(state);
@@ -259,12 +335,14 @@ function boot(): void {
         hud.announce('The jar is freshly sealed again.');
       },
       onLightChange(name) {
+        autosaver.markChanged();
         lightName = name;
         params = { ...params, lightLevel: LIGHT_LEVELS[name] };
         forceEnv = true;
         markDirty();
       },
       onToggleSeal() {
+        autosaver.markChanged();
         params = { ...params, sealed: !(params.sealed ?? true) };
         // With the cork moving, the air space over any standing water settles with the room.
         const settled = equalizeHeadspace(state);
@@ -279,6 +357,7 @@ function boot(): void {
         );
       },
       onPour() {
+        autosaver.markChanged();
         const moved = moveWater(POUR_INCREMENT_ML);
         markDirty();
         frameDirty = true;
@@ -289,6 +368,7 @@ function boot(): void {
         );
       },
       onSyphon() {
+        autosaver.markChanged();
         const moved = moveWater(-POUR_INCREMENT_ML);
         markDirty();
         frameDirty = true;
@@ -302,16 +382,23 @@ function boot(): void {
       },
     },
     history,
+    { saves: saves.root },
   );
 
-  function togglePlay(): void {
-    playing = !playing;
+  function setPlaying(next: boolean): void {
+    if (next === playing) return;
+    playing = next;
     clock.reset();
     achievedSpeedRatio = 1;
     markDirty();
   }
 
+  function togglePlay(): void {
+    setPlaying(!playing);
+  }
+
   function stepHour(): void {
+    autosaver.markChanged();
     advance(MINUTES_PER_HOUR);
     forceEnv = true;
     markDirty();
@@ -321,7 +408,128 @@ function boot(): void {
     if (open === drawerOpen) return;
     drawerOpen = open;
     hud.setDrawerOpen(open);
-    if (open) hud.updateTrends(state, trend);
+    if (open) {
+      hud.updateTrends(state, trend);
+      refreshSlots();
+    }
+  }
+
+  // ── Saving and loading ──
+  /** The running jar, as the save system sees it. */
+  const host: JarHost = {
+    current: (): LiveJar => ({
+      state,
+      placement: lightName,
+      sealed: params.sealed ?? true,
+      reference: sealedLedger,
+      boundary,
+      pouredMl,
+      syphonedMl,
+      world,
+    }),
+    name: () => jarName,
+    pause: () => setPlaying(false),
+    install: installJar,
+  };
+
+  /**
+   * Swap a validated jar in, in one step: every piece of the running jar is
+   * replaced together, and the views that are not part of a save (the trend
+   * sparklines, the eased display values) start again from it.
+   */
+  function installJar(live: LiveJar, name: string): void {
+    state = live.state;
+    lightName = live.placement;
+    params = { lightLevel: LIGHT_LEVELS[live.placement], sealed: live.sealed };
+    sealedLedger = live.reference;
+    boundary = live.boundary;
+    pouredMl = live.pouredMl;
+    syphonedMl = live.syphonedMl;
+    world = live.world;
+    drowned = drownedCount(world);
+    jarName = name;
+    saves.setName(name);
+    trend = null;
+    history.clear();
+    history.record(state);
+    const env = environmentAt(state.simTimeMinutes, params);
+    shownAmbient = env.daylight * params.lightLevel;
+    shownDaylight = env.daylight;
+    shownDew = state.condensedWaterMl;
+    shownWater = state.soilWaterMm + state.standingWaterMm;
+    waterEasing = false;
+    shownHealth = state.healthStatus;
+    clock.reset();
+    achievedSpeedRatio = 1;
+    forceEnv = frameDirty = true;
+    markDirty();
+    autosaver.markChanged();
+  }
+
+  function refreshSlots(): void {
+    saves.showSlots(storage ? listSlots(storage) : null);
+  }
+
+  function reportWrite(result: WriteResult, done: (name: string) => string): void {
+    if (result.ok) {
+      saves.setStatus(done(result.saved.name));
+    } else {
+      console.warn(`[saves] ${result.detail}`);
+      saves.setStatus(result.message, 'problem');
+    }
+  }
+
+  async function exportCurrentJar(): Promise<void> {
+    const file = exportJar(host);
+    if (!file.ok) {
+      console.warn(`[saves] export: ${file.detail}`);
+      saves.setStatus(file.message, 'problem');
+      return;
+    }
+    const delivery = await deliverFile(file.text, file.fileName);
+    saves.setStatus(
+      delivery === 'cancelled' ? 'Export cancelled.' : `${delivery === 'shared' ? 'Shared' : 'Exported'} ${quoted(file.name)} as ${file.fileName}.`,
+    );
+  }
+
+  async function importChosenFile(file: File): Promise<void> {
+    const result = await importFile(host, file);
+    if (result.ok) {
+      saves.setStatus(`Opened ${quoted(result.name)}. It’s paused: press play to carry on.`);
+    } else {
+      console.warn(`[saves] import of ${JSON.stringify(file.name)}: ${result.detail}`);
+      saves.setStatus(result.message, 'problem');
+    }
+  }
+
+  let autosaveProblem = false;
+  const autosaver = new Autosaver({
+    storage,
+    host,
+    mode: start.autosave,
+    onWrite(result) {
+      if (result.ok) {
+        if (autosaveProblem) saves.setAutosaveNote(AUTOSAVE_NOTES.on);
+        autosaveProblem = false;
+        return;
+      }
+      // Shown once per run of failures, logged every time.
+      console.warn(`[saves] ${result.detail}`);
+      if (!autosaveProblem) saves.setAutosaveNote(result.message, 'problem');
+      autosaveProblem = true;
+    },
+  });
+  saves.setAutosaveNote(AUTOSAVE_NOTES[start.autosave], start.autosave === 'on' || start.autosave === 'shared' ? 'done' : 'problem');
+  refreshSlots();
+  autosaver.start();
+  window.addEventListener('pagehide', () => autosaver.flush());
+  window.addEventListener('storage', (event) => {
+    // Another tab saved or deleted something.
+    if (event.key === null || event.key.startsWith('latimers-jar:')) refreshSlots();
+  });
+  if (start.notice) {
+    console.warn(`[saves] the autosave could not be opened: ${start.notice.detail}`);
+    showSaveNotice(app, noticeText(start));
   }
 
   function setLoupe(active: boolean): void {
@@ -403,6 +611,7 @@ function boot(): void {
     const cm = renderer.toJarCm(point.x, point.y);
     const iso = isopodAt(world, cm.x, cm.y, TOUCH_RADIUS_PX / scale, habitat);
     if (iso) {
+      autosaver.markChanged();
       if (curlIsopod(world, iso, state.healthStatus)) hud.announce('The pill bug rolled itself into a ball.');
       else if (iso.mode === 'drowned') hud.announce('This pill bug has drowned.');
       else if (iso.wall !== 0) hud.announce('The pill bug clamps itself tighter to the glass.');
@@ -412,6 +621,7 @@ function boot(): void {
     }
     const hopped = scatterSpringtails(world, cm.x, cm.y, SCATTER_RADIUS_PX / scale, habitat, state.healthStatus);
     if (hopped > 0) {
+      autosaver.markChanged();
       hud.announce(hopped === 1 ? 'A springtail sprang away.' : `${hopped} springtails sprang away.`);
       frameDirty = true;
     }
@@ -478,7 +688,9 @@ function boot(): void {
   });
 
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) clock.reset();
+    if (!document.hidden) return;
+    clock.reset();
+    autosaver.flush();
   });
 
   if (query.has('drawer')) setDrawer(true);
@@ -495,6 +707,15 @@ function boot(): void {
         sealed: () => params.sealed ?? true,
         history,
         boundary: () => ({ ...boundary }),
+        playing: () => playing,
+        jarName: () => jarName,
+        /** Everything a save keeps, as text: equal fingerprints mean identical jars. */
+        fingerprint: () => serializeJar(captureJar(host.current()), { name: 'fingerprint', createdAt: new Date(0) }),
+        /** What Export would write now. */
+        exportText: () => {
+          const file = exportJar(host);
+          return file.ok ? file.text : null;
+        },
       }),
     });
   }
@@ -506,6 +727,7 @@ function boot(): void {
 
     const due = clock.tick(now, playing ? speed.simMinutesPerSecond : 0) * SIM_DT_MINUTES;
     if (due > 0) {
+      autosaver.markChanged();
       const ran = advance(due, FRAME_BUDGET_MS);
       if (ran < due - 1e-9) clock.dropBacklog();
       achievedSpeedRatio += (ran / due - achievedSpeedRatio) * 0.08;
@@ -554,6 +776,7 @@ function boot(): void {
     const faunaMinutes = playing ? elapsed * Math.min(speed.simMinutesPerSecond, faunaRate) : 0;
     const hopping = world.springtails.some((st) => st.hop !== null);
     if (faunaMinutes > 0 || hopping || waterMoving || world.ripples.length > 0) {
+      if (faunaMinutes > 0 || hopping) autosaver.markChanged();
       settleFauna(world, habitat);
       updateFauna(world, { habitat, light: shownAmbient, health: state.healthStatus }, faunaMinutes, elapsed);
       frameDirty = true;
