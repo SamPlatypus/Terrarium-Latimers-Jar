@@ -2,7 +2,9 @@
  * Latimer's Jar — floating controls and the telemetry drawer.
  *
  * Plain-DOM components composed into four regions over the full-screen jar:
- *  - the top overlay: the name, the Loupe toggle and the Telemetry toggle;
+ *  - the top overlay: the name, the Loupe and Guide toggles (only one is on
+ *    at a time; a check mark shows which, not just a colour) and the
+ *    Telemetry toggle;
  *  - the playback pill: play/pause, the clock and the speed;
  *  - the drawer: health, trend sparklines, pools, water (pour, syphon and
  *    the water table), light, jar controls (unseal, step, reset), saves
@@ -34,6 +36,7 @@ import {
   type TerrariumState,
 } from '../simulation/engine';
 import { SPEED_PRESETS, type SpeedPreset } from '../playback';
+import { GUIDE_UI } from '../guide/entries';
 import { el, icon, setAttr, setText, type Child } from './dom';
 import { createTrendsPanel, type TelemetryHistory, type TrendsPanel } from './sparklines';
 
@@ -78,6 +81,7 @@ export interface HudCallbacks {
   onSyphon(): void;
   onToggleDrawer(): void;
   onToggleLoupe(): void;
+  onToggleGuide(): void;
 }
 
 /** Sections other components build for the drawer. */
@@ -100,6 +104,9 @@ export interface Hud {
   updateTrends(state: TerrariumState, co2PpmPerHour: number | null): void;
   setDrawerOpen(open: boolean): void;
   setLoupeActive(active: boolean): void;
+  setGuideActive(active: boolean): void;
+  /** Where focus goes back to when a field guide card closes. */
+  focusGuideToggle(): void;
   /** Speak a short status message to assistive technology. */
   announce(text: string): void;
   readonly trends: TrendsPanel;
@@ -119,6 +126,9 @@ const ICONS = {
     '<circle cx="10.5" cy="10.5" r="6.2" fill="none" stroke="currentColor" stroke-width="2.1"/><path d="M15.2 15.2l5.6 5.6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>',
   telemetry:
     '<path d="M3 17.5l5-6.5 4 3.2 5-7.2 4 4.5" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>',
+  guide:
+    '<path d="M12 6.4C9.7 4.7 6.6 4.3 3.4 5.1v13.6c3.2-.8 6.3-.4 8.6 1.3 2.3-1.7 5.4-2.1 8.6-1.3V5.1c-3.2-.8-6.3-.4-8.6 1.3z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/><path d="M12 6.4V20" stroke="currentColor" stroke-width="1.9"/>',
+  check: '<path d="M5.5 12.6l4.3 4.3 8.7-9.4" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>',
   close: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>',
   pour: '<path d="M12 3c-2.9 3.7-6.2 7.6-6.2 10.9a6.2 6.2 0 0 0 12.4 0C18.2 10.6 14.9 6.7 12 3z"/>',
   syphon:
@@ -361,8 +371,17 @@ export function createHud(regions: HudRegions, callbacks: HudCallbacks, history:
     { type: 'button', id: 'loupe-toggle', class: 'fab', 'aria-pressed': 'false', title: 'Loupe (L)' },
     icon(ICONS.loupe, 'fab-icon'),
     el('span', { class: 'fab-label' }, 'Loupe'),
+    icon(ICONS.check, 'fab-check'),
   );
   loupeButton.addEventListener('click', () => callbacks.onToggleLoupe());
+  const guideButton = el(
+    'button',
+    { type: 'button', id: 'guide-toggle', class: 'fab', 'aria-pressed': 'false', title: GUIDE_UI.toggleTitle },
+    icon(ICONS.guide, 'fab-icon'),
+    el('span', { class: 'fab-label' }, GUIDE_UI.toggle),
+    icon(ICONS.check, 'fab-check'),
+  );
+  guideButton.addEventListener('click', () => callbacks.onToggleGuide());
   const drawerButton = el(
     'button',
     {
@@ -381,7 +400,7 @@ export function createHud(regions: HudRegions, callbacks: HudCallbacks, history:
   const announcer = el('p', { class: 'visually-hidden', 'aria-live': 'polite', id: 'announcer' });
   regions.top.replaceChildren(
     el('p', { class: 'brand-name' }, 'Latimer’s Jar'),
-    el('div', { class: 'overlay-actions' }, loupeButton, drawerButton),
+    el('div', { class: 'overlay-actions' }, loupeButton, guideButton, drawerButton),
     announcer,
   );
 
@@ -670,6 +689,15 @@ export function createHud(regions: HudRegions, callbacks: HudCallbacks, history:
     setLoupeActive(active) {
       setAttr(loupeButton, 'aria-pressed', String(active));
       regions.app.classList.toggle('loupe-on', active);
+    },
+
+    setGuideActive(active) {
+      setAttr(guideButton, 'aria-pressed', String(active));
+      regions.app.classList.toggle('guide-on', active);
+    },
+
+    focusGuideToggle() {
+      guideButton.focus({ preventScroll: true });
     },
 
     announce(text) {

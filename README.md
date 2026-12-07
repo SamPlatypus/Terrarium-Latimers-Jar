@@ -29,6 +29,17 @@ biomass.
   - **Export** and **Import** of versioned `.jar.json` files;
   - one strict validator that every saved jar passes through, whatever its
     source.
+- **Phase 4b** adds a **field guide**:
+  - a **Guide** button beside the loupe: tap anything in the jar to open a
+    short card about it;
+  - each card says what the thing is in the real world, what it is doing in
+    this jar right now, and where the model simplifies it;
+  - a **Guide index** that opens the same cards from the keyboard or a screen
+    reader.
+
+  The guide text is **pending review**. Every factual claim in it is listed,
+  with a confidence level, in
+  [docs/FIELD_GUIDE_FACTS.md](docs/FIELD_GUIDE_FACTS.md).
 
 | Desktop: loupe and telemetry drawer | Phone, dark theme: loupe on a pill bug |
 | --- | --- |
@@ -43,15 +54,15 @@ biomass.
 ```bash
 npm install          # dev tooling only: TypeScript, Vite, Vitest, Playwright
 npm run dev          # local dev server with hot reload
-npm test             # 261 unit tests, including the conservation proofs
+npm test             # 291 unit tests, including the conservation proofs
 npm run build        # type-check, then build dist/
-npm run test:e2e     # build, then 50 browser checks on phone and desktop
+npm run test:e2e     # build, then 76 browser checks on phone and desktop
 npm run check        # type-check + unit tests + build
 ```
 
 The browser checks need Playwright's Chromium once: `npx playwright install chromium`.
 
-`npm run build` produces a **single self-contained `dist/index.html`** (~139 kB),
+`npm run build` produces a **single self-contained `dist/index.html`** (~170 kB),
 with all script and styles inlined and no fonts, CDNs or network calls. It works:
 
 - **from disk**: open `dist/index.html` straight from a file manager (`file://`);
@@ -67,8 +78,9 @@ with all script and styles inlined and no fonts, CDNs or network calls. It works
 | Speed (10 min/s to 1 mo/s) | Menu in the pill | |
 | Telemetry drawer | **Telemetry** button; tap the jar outside the drawer to close it | <kbd>T</kbd>; <kbd>Esc</kbd> closes |
 | Loupe | **Loupe** button, then drag anywhere to inspect. Grab the lens to slide it; its **×** badge closes it | <kbd>L</kbd>; arrow keys move it while the jar has focus |
-| Roll a pill bug up | Tap it (with the loupe off) | |
-| Scatter springtails | Tap near them (with the loupe off), on land or on the water | |
+| Field guide | **Guide** button, then tap anything in the jar to open its card; **Also here** chips open what else is under your finger. The card's **×**, a tap outside the jar or **Guide** again closes it (see [Field guide](#field-guide)) | <kbd>G</kbd>; the **Guide index** follows the top buttons in the Tab order; <kbd>Esc</kbd> closes the card, then the guide |
+| Roll a pill bug up | Tap it (with the loupe and the guide off) | |
+| Scatter springtails | Tap near them (with the loupe and the guide off), on land or on the water | |
 | Pour or syphon 50 mL | **Pour 50 mL** and **Syphon 50 mL** in the drawer under **Water** | |
 | Advance an hour, reset, unseal, light | In the drawer under **Jar** and **Light** | <kbd>→</kbd> advances an hour |
 | Name, save, load, export, import | In the drawer under **Saves** (see [Saves](#saves)) | <kbd>Esc</kbd> answers “no” to a question in a slot |
@@ -86,7 +98,7 @@ overwrites it.
 | `?at=<minutes>` | Fast-forward to an absolute simulation time (0 = day 1, 00:00). |
 | `?open` | Start with the cork out. |
 | `?pour=<mL>` | Pour this much water in as the jar opens (after any `?at`). |
-| `?drawer`, `?loupe` | Start with the drawer open or the loupe on. |
+| `?drawer`, `?loupe`, `?guide` | Start with the drawer open, the loupe on or the field guide on. |
 | `?debug` | Expose a read-only `window.__latimer` handle (used by the browser tests). |
 | `?debug&faunarate=<n>` | Debug only: run the animals at n fauna minutes per second (the browser tests use 60 to see a drowning in seconds). |
 
@@ -109,11 +121,19 @@ src/
   save/storage.ts           Autosave and save slots in localStorage, written atomically
   save/session.ts           Launch, all-or-nothing loads, export, the autosave timer
   save/fileTransfer.ts      Share sheet or download for an exported file
+  guide/entries.ts          Every word of the field guide, and "Right now" built from the state (pure)
+  guide/hitTest.ts          What a guide tap lands on, in priority order, and the ring (pure)
+  guide/controller.ts       Opens, refreshes and closes cards; slides the jar clear of them
+  guide/panel.ts            The card and the Guide index
+  guide/announcer.ts        When an open card's change of state is spoken
+  guide/modes.ts            The loupe and the guide take turns
   playback.ts               Real-time pacing for the fixed-step engine
   main.ts                   Wires state → engine → fauna → renderer + HUD
   styles.css                Themed, mobile-first immersive layout
 public/                     Manifest, icons, service worker
+docs/FIELD_GUIDE_FACTS.md   Every factual claim in the guide, with a confidence level and a source to check
 tests/                      Vitest suites (see "Verification")
+tests/fixtures/             A jar saved by version 0.4.0, which must keep loading unchanged
 e2e/                        Playwright browser checks
 ```
 
@@ -472,7 +492,7 @@ is at least 44 × 44 px.
 {
   "format": "latimers-jar",
   "schemaVersion": 1,
-  "appVersion": "0.4.0",
+  "appVersion": "0.5.0",
   "createdAt": "2026-12-06T10:42:00.000Z",
   "name": "Kitchen jar",
   "state": {
@@ -617,9 +637,88 @@ goes to the console only.
   of the folded name (`Sam’s Café jar!` → `sams-cafe-jar.jar.json`), with
   `jar` when nothing is left.
 
+## Field guide
+
+> **Status: pending review.** The guide is written for a reader of about ten
+> and has not yet been checked by a biologist or a teacher. Every factual claim
+> in it is listed in [docs/FIELD_GUIDE_FACTS.md](docs/FIELD_GUIDE_FACTS.md)
+> with a confidence level and the kind of source to check it against, along
+> with the facts left out for lack of confidence.
+
+Press **Guide** (beside **Loupe**) or <kbd>G</kbd>, then tap anything in the
+jar. The guide and the loupe take turns: turning one on turns the other off,
+and a tick on the button shows which is on. A guide tap opens a card and never
+pokes the animals. The jar keeps running behind the card.
+
+**What a tap opens.** You can tap:
+
+- either pill bug, drowned ones included;
+- any springtail;
+- the moss, the leaf litter and standing water (when there is any);
+- the soil and the drainage layers;
+- dew on the glass, the air and the cork.
+
+Every tap inside the jar opens something, with the air as the fallback. Each
+animal answers to a square of at least 44 × 44 px, centred on where it is drawn.
+When several things are under the finger, the card goes to the first of these:
+
+1. a living animal (the nearest centre wins);
+2. a drowned one;
+3. standing water;
+4. moss;
+5. leaf litter;
+6. dew on the glass;
+7. the cork;
+8. the soil or drainage layers;
+9. the air.
+
+The others show as **Also here** chips. Thirty springtails live in and under
+the moss, so a tap on the moss usually opens the nearest springtail, with the
+moss one chip away.
+
+**Each card** has three parts:
+
+- **What it is**: two to four short sentences of real-world science.
+- **Right now**: what this animal, or this part of the jar, is doing in the
+  simulation. It is rebuilt from the state every second while the card is
+  open. It covers the animal's state, oxygen and CO₂, humidity, how wet the
+  soil is, the dew, and how long an animal has been under water.
+  - A pill bug that drowns while its card is open switches to the drowned text.
+  - An anoxic coma is described as reversible; only drowning is permanent.
+- **In this model**: where the model simplifies, quoting a line of
+  [Simplifications](#simplifications) word for word.
+
+**Layout and closing.** A ring on the canvas marks what the card is about.
+
+- On a phone the card is a bottom sheet no taller than 45 % of the screen.
+- From 768 px wide it is a side panel, 320–400 px wide.
+- Either way, the canvas keeps its size and slides just far enough for the
+  ringed subject to stay in view.
+
+A card closes with:
+
+- its **×**, or <kbd>Esc</kbd>;
+- a tap outside the jar;
+- turning the guide off;
+- a jar being reset, loaded or imported.
+
+**The Guide index** lists every entry while the guide is on. It follows the top
+buttons in the Tab order, appears when it takes focus, and opens the same
+cards.
+
+- Opening a card moves focus to its heading.
+- Closing returns focus to the index item, or to **Guide** if the card was
+  opened by a tap.
+- A screen reader hears a card only when its state changes category (active →
+  torpor, dry → under water), at most once every 10 s, never for a number
+  ticking over.
+
+The guide is a preference of the page. Whether it is on is never written to the
+autosave, a slot or an exported file.
+
 ## Verification
 
-`npm test` runs fourteen suites (261 tests):
+`npm test` runs fifteen suites (291 tests):
 
 - **`conservation.test.ts`**
   - Every reaction balances C, H, O and mass, and is equimolar in CO₂/O₂.
@@ -710,6 +809,27 @@ goes to the console only.
   - A failed import or a damaged slot leaves the running jar byte-identical
     and playing.
   - A spy shows file, slot and autosave all read through the same validator.
+- **`guide.test.ts`**
+  - Every tappable thing has an entry with all three parts.
+  - Each "What it is" has two to four sentences of at most 20 words. A number
+    appears only where [the facts file](docs/FIELD_GUIDE_FACTS.md) rates the
+    claim high.
+  - Each "In this model" quotes a line of [Simplifications](#simplifications).
+  - "Right now" covers:
+    - each animal state: active, torpor, anoxic coma, under water with its
+      timer, and drowned;
+    - a flooded jar and a dry one, a sealed jar and an open one.
+  - No card for an active, torpid or comatose animal says "dead", "died",
+    "death", "lethal", "killed" or "dying", across more than 500 jar states.
+  - Taps:
+    - every point in the jar hits something, and the priority order holds;
+    - between animals the nearest wins, and a living one beats a drowned one;
+    - every animal's target is at least 44 × 44 px and centred on it.
+  - A card follows its pill bug by id through drowning. It speaks only on a
+    change of state, at most every 10 s.
+  - The loupe and the guide take turns, and the jar slides clear of a card.
+  - No save carries the guide. A jar saved by 0.4.0 loads and writes back
+    unchanged.
 - **`constants.test.ts`**, **`playback.test.ts`** and **`ui-helpers.test.ts`**:
   conversions, pacing and anti-strobe smoothing, and layout, loupe and HUD
   formatting, including the anoxic-coma wording.
@@ -743,6 +863,28 @@ goes to the console only.
     and keeps running;
   - all of it offline from `file://`;
   - a shared `?at` page leaving the autosave alone;
+- **the field guide**:
+  - the Guide button beside the loupe, touch-sized. The two take turns in the
+    same frame, shown by a tick as well as a colour.
+  - Guide taps on a pill bug, a springtail, moss and standing water open the
+    right cards without curling or scattering anything. A tap mid-moss reaches
+    the moss through its chip.
+  - A tap in the headspace opens Air, and only a tap outside the jar closes it.
+  - "Right now" refreshes at most once a second while the jar runs on, and
+    nothing is announced when only the numbers change.
+  - A card closes with ×, <kbd>Esc</kbd>, Guide off, a reset, a slot load,
+    and an import of a 0.4.0 file.
+  - The phone gets a bottom sheet of at most 45 % and the desktop a side
+    panel. The canvas is never resized and the drawer never opens.
+  - The Guide index works by keyboard, with focus returning to the item or the
+    toggle.
+  - A card follows its pill bug as it drowns, and is spoken at most every
+    10 s.
+  - axe finds no serious or critical issues with a card open or the index
+    showing, in light and dark.
+  - It works at 320 px wide and at 200 % zoom.
+  - It works offline from `file://`, with no trace of the guide in the export,
+    the autosave or a slot.
 - at least 30 fps with the fauna moving, and again in a flood.
 
 Measured in headless (software-rendered) Chromium, the app holds about 60 fps
@@ -806,3 +948,6 @@ These are deliberate, and candidates for later phases:
 - Temperatures are prescribed by time of day; room air for venting is a
   constant 20 °C.
 - Moss holds a fixed 4:1 water:dry ratio rather than drying and rewetting.
+- All four layers share one porosity, differing only in field capacity. The
+  charcoal filters and absorbs nothing.
+- The cork seals perfectly: no gas or vapour crosses it while it is in.

@@ -1,4 +1,4 @@
-/* Layout: immersion — the jar fills the screen; a name tag and two round toggles float at the top, a playback pill rests on the shelf, and the telemetry bench slides in as a card (from the side on desktop, from below on phones). */
+/* Layout: immersion — the jar fills the screen; a name tag and three round toggles float at the top, a playback pill rests on the shelf, and the telemetry bench slides in as a card (from the side on desktop, from below on phones). Field guide cards rise as a bottom sheet on phones and stand as a side panel from 768 px; the jar slides clear of them without being resized. */
 :root {
   --ground: #e8eee9; /* bench paper with a faint moss bias */
   --panel: #f5f8f5;
@@ -188,6 +188,10 @@ p {
   cursor: pointer;
 }
 
+.stage canvas.is-guiding {
+  cursor: help;
+}
+
 /* ─── Floating controls ────────────────────────────────────────────────── */
 
 .overlay-top {
@@ -271,6 +275,31 @@ p {
   width: 18px;
   height: 18px;
   fill: currentColor;
+}
+
+/* A pressed toggle shows a check mark, so its state never rests on colour alone. */
+.fab-check {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  display: none;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--panel);
+  color: var(--accent);
+  box-shadow: 0 0 0 1.5px var(--accent);
+}
+
+.fab[aria-pressed="true"] .fab-check {
+  display: grid;
+}
+
+.fab-check svg {
+  display: block;
+  width: 12px;
+  height: 12px;
 }
 
 /* Health at a glance, without opening the drawer. */
@@ -425,6 +454,26 @@ p {
 @media (max-width: 360px) {
   .pill-clock .clock-day {
     display: none;
+  }
+}
+
+/* Three toggles and the name share 320 px: the name gives way first. */
+@media (max-width: 380px) {
+  .overlay-top {
+    gap: 8px;
+  }
+
+  .overlay-actions {
+    gap: 6px;
+  }
+
+  .brand-name {
+    min-width: 0;
+    overflow: hidden;
+    padding-inline: 10px;
+    font-size: var(--text-sm);
+    letter-spacing: 0.03em;
+    text-overflow: ellipsis;
   }
 }
 
@@ -1196,6 +1245,181 @@ p {
   min-width: 64px;
 }
 
+/* ─── Field guide ──────────────────────────────────────────────────────── */
+
+/* Phones: a sheet over the bottom of the jar, at most 45 % of the screen, scrolling inside. */
+.guide-card {
+  position: fixed;
+  z-index: 8;
+  left: 0;
+  right: 0;
+  bottom: var(--pill-zone);
+  max-height: 45vh;
+  max-height: 45dvh;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--rule);
+  border-radius: 18px 18px 0 0;
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: var(--shadow-lg);
+  animation: guide-in 160ms ease-out;
+}
+
+/* The sheet's colour carries on under the playback pill, so the jar can slide up without the page showing. */
+.guide-card::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: var(--pill-zone);
+  background: var(--panel);
+}
+
+/* From 768 px: a panel down the left side, over the jar's margin; the canvas keeps its size. */
+@media (min-width: 768px) {
+  .guide-card {
+    top: 0;
+    bottom: 0;
+    right: auto;
+    width: clamp(320px, 30vw, 400px);
+    max-height: none;
+    padding-top: var(--top-zone);
+    padding-bottom: var(--pill-zone);
+    border-top: 0;
+    border-right: 1px solid var(--rule);
+    border-radius: 0;
+  }
+
+  .guide-card::after {
+    content: none;
+  }
+}
+
+@keyframes guide-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Focus lands on the title so screen readers start there; the title itself does nothing, so it shows no ring. */
+.guide-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  outline: none;
+}
+
+.guide-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 12px 18px 18px;
+}
+
+.guide-also {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.guide-also-label {
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+}
+
+.guide-also-list {
+  display: contents;
+}
+
+.guide-chip,
+.guide-index-item {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  background: var(--panel-sunk);
+  color: var(--ink);
+  font: 600 var(--text-sm) / 1.2 var(--font-ui);
+  cursor: pointer;
+}
+
+.guide-chip:hover,
+.guide-index-item:hover {
+  border-color: var(--accent);
+}
+
+.guide-heading {
+  margin: 0 0 4px;
+  color: var(--ink-soft);
+  font: 700 var(--text-xs) / 1.3 var(--font-ui);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.guide-text {
+  font-size: 0.9375rem;
+  line-height: 1.5;
+}
+
+/* The Guide index: out of sight until it holds keyboard focus. */
+.guide-index {
+  position: fixed;
+  z-index: 31;
+  top: var(--top-zone);
+  right: var(--gutter-right);
+  width: min(300px, calc(100vw - 32px));
+  max-height: calc(100% - var(--top-zone) - var(--pill-zone));
+  overflow-y: auto;
+  padding: 12px;
+  border: 1px solid var(--rule);
+  border-radius: 14px;
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: var(--shadow-lg);
+}
+
+.guide-index:not(:focus-within) {
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.guide-index-hint {
+  margin: 2px 0 10px;
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+}
+
+.guide-index-list {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.guide-index-item {
+  width: 100%;
+  text-align: left;
+}
+
+.guide-chip:focus-visible,
+.guide-index-item:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
 .noscript {
   padding: 24px var(--gutter-right) 24px var(--gutter-left);
 }
@@ -1208,5 +1432,9 @@ p {
   .switch-track,
   .switch-thumb {
     transition: none;
+  }
+
+  .guide-card {
+    animation: none;
   }
 }

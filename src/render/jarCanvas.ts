@@ -39,6 +39,7 @@ import {
   type FaunaWorld,
   type Isopod,
   type Ripple,
+  type Springtail,
 } from './fauna';
 import {
   MOSS_CUSHIONS,
@@ -95,8 +96,8 @@ export interface JarRenderer {
   readonly layout: JarLayout;
   /** Repaint the slow-changing scene and present it. Call when the simulation changed. */
   renderEnvironment(view: JarView): void;
-  /** Draw the moving layer (fauna, loupe) over the cached scene. Call every frame. */
-  renderFrame(fauna: FaunaView, loupe: LoupeView | null): void;
+  /** Draw the moving layer (fauna, the field guide's highlight ring, loupe) over the cached scene. Call every frame. */
+  renderFrame(fauna: FaunaView, loupe: LoupeView | null, highlight?: Highlight | null): void;
   loupeGeometry(loupe: LoupeView): Lens;
   /** What a pointer at (x, y) would touch on the loupe. */
   loupeHit(loupe: LoupeView, x: number, y: number): LoupeHit;
@@ -118,6 +119,8 @@ const MOUTH_CM = 1.0; // glass above the cavity where the cork is seated
 const CORK_ABOVE_CM = 1.8;
 /** Head-room kept above the mouth so the cork can be lifted off without the jar moving. */
 const CORK_LIFT_CM = 1.5;
+/** The lifted cork is propped at this angle (radians). */
+const CORK_TILT = -0.16;
 const JAR_VISUAL_HEIGHT_CM = BASE_CM + JAR_INNER_HEIGHT_CM + MOUTH_CM + CORK_ABOVE_CM + CORK_LIFT_CM;
 const JAR_VISUAL_WIDTH_CM = JAR_INNER_DIAMETER_CM + 2 * WALL_CM;
 const LABEL_COLUMN_PX = 156;
@@ -578,7 +581,7 @@ export function createJarRenderer(canvas: HTMLCanvasElement): JarRenderer {
       palette = faunaPalette(tint);
     },
 
-    renderFrame(fauna, loupe) {
+    renderFrame(fauna, loupe, highlight = null) {
       if (!envView) return;
       const L = layout;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -596,6 +599,8 @@ export function createJarRenderer(canvas: HTMLCanvasElement): JarRenderer {
         ctx.restore();
         dirty.push(area);
       }
+
+      if (highlight) dirty.push(paintHighlight(ctx, highlight));
 
       if (loupe) {
         const lens = loupeGeometry(L, loupe);
@@ -677,7 +682,7 @@ export function createJarRenderer(canvas: HTMLCanvasElement): JarRenderer {
 
 // ─── Compositing helpers ─────────────────────────────────────────────────────
 
-interface Rect {
+export interface Rect {
   readonly x: number;
   readonly y: number;
   readonly w: number;
@@ -722,6 +727,64 @@ function ambientTint(view: JarView): { tint: Rgb; night: number } {
 
 const lit = (c: Rgb, tint: Rgb): Rgb => [(c[0] * tint[0]) / 255, (c[1] * tint[1]) / 255, (c[2] * tint[2]) / 255];
 const UNLIT: Rgb = [255, 255, 255];
+
+// ─── Field guide highlight ───────────────────────────────────────────────────
+
+/** The ring drawn around whatever a field-guide card is about (canvas px). */
+export type Highlight =
+  | { readonly kind: 'circle'; readonly x: number; readonly y: number; readonly r: number }
+  | { readonly kind: 'rects'; readonly rects: readonly Rect[] }
+  | { readonly kind: 'polygon'; readonly points: ReadonlyArray<readonly [number, number]> };
+
+/** What a highlight covers, stroke included. Pure. */
+export function highlightBounds(h: Highlight): Rect {
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  const add = (x: number, y: number): void => {
+    x0 = Math.min(x0, x);
+    y0 = Math.min(y0, y);
+    x1 = Math.max(x1, x);
+    y1 = Math.max(y1, y);
+  };
+  if (h.kind === 'circle') {
+    add(h.x - h.r, h.y - h.r);
+    add(h.x + h.r, h.y + h.r);
+  } else if (h.kind === 'rects') {
+    for (const r of h.rects) {
+      add(r.x, r.y);
+      add(r.x + r.w, r.y + r.h);
+    }
+  } else {
+    for (const [x, y] of h.points) add(x, y);
+  }
+  const pad = 5;
+  return { x: Math.floor(x0 - pad), y: Math.floor(y0 - pad), w: Math.ceil(x1 - x0 + 2 * pad), h: Math.ceil(y1 - y0 + 2 * pad) };
+}
+
+/** A dark band under a bright line, so the ring reads on light and dark parts of the scene alike. */
+function paintHighlight(ctx: CanvasRenderingContext2D, h: Highlight): Rect {
+  ctx.save();
+  ctx.beginPath();
+  if (h.kind === 'circle') {
+    ctx.arc(h.x, h.y, h.r, 0, Math.PI * 2);
+  } else if (h.kind === 'rects') {
+    for (const r of h.rects) ctx.roundRect(r.x, r.y, r.w, r.h, Math.min(8, r.w / 2, r.h / 2));
+  } else {
+    h.points.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+    ctx.closePath();
+  }
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = 'rgba(10, 18, 14, 0.82)';
+  ctx.lineWidth = 5;
+  ctx.stroke();
+  ctx.strokeStyle = '#ffe27a';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+  ctx.restore();
+  return highlightBounds(h);
+}
 
 // ─── Loupe ───────────────────────────────────────────────────────────────────
 
@@ -947,6 +1010,73 @@ function jarSilhouette(ctx: CanvasRenderingContext2D, L: JarLayout, sealed: bool
   ctx.closePath();
 }
 
+// ─── Shapes shared with the field guide's hit test ──────────────────────────
+
+/** Inside a rectangle whose bottom corners are rounded with radius c. */
+function insideRoundedBottom(x: number, y: number, l: number, r: number, t: number, b: number, c: number): boolean {
+  if (x < l || x > r || y < t || y > b) return false;
+  if (y <= b - c) return true;
+  const cx = x < l + c ? l + c : x > r - c ? r - c : x;
+  return (x - cx) ** 2 + (y - (b - c)) ** 2 <= c * c;
+}
+
+/** Inside the glass's inner surface: the air, water and substrate (canvas px). Pure. */
+export function insideCavity(L: JarLayout, x: number, y: number): boolean {
+  return insideRoundedBottom(x, y, L.innerLeft, L.innerRight, L.mouthTop, L.innerBottom, L.corner);
+}
+
+/** Inside the glass body: the cavity, its walls and the thick base. Pure. */
+export function insideJarBody(L: JarLayout, x: number, y: number): boolean {
+  return insideRoundedBottom(x, y, L.innerLeft - L.wall, L.innerRight + L.wall, L.mouthTop, L.shelfY, L.corner + L.wall);
+}
+
+export function insideRim(L: JarLayout, x: number, y: number): boolean {
+  const rim = rimRect(L);
+  return x >= rim.x && x <= rim.x + rim.w && y >= rim.y && y <= rim.y + rim.h;
+}
+
+/** Underside of the seated cork (canvas px). */
+export function corkBottomY(L: JarLayout): number {
+  return corkShape(L).bottom;
+}
+
+/** The cork's outline (canvas px) as painted: seated in the mouth, or lifted off and propped at an angle. Pure. */
+export function corkOutline(L: JarLayout, sealed: boolean): Array<readonly [number, number]> {
+  const c = corkShape(L);
+  const cx = L.centerX;
+  const points: Array<readonly [number, number]> = [
+    [cx - c.halfBottom, c.bottom],
+    [cx - c.halfTop, c.top + c.round],
+    [cx - c.halfTop + c.round, c.top],
+    [cx + c.halfTop - c.round, c.top],
+    [cx + c.halfTop, c.top + c.round],
+    [cx + c.halfBottom, c.bottom],
+  ];
+  if (sealed) return points;
+  // As paintCorkLifted: turned about its lower right corner, then raised.
+  const px = cx + c.halfTop;
+  const py = c.bottom;
+  const cos = Math.cos(CORK_TILT);
+  const sin = Math.sin(CORK_TILT);
+  const lift = CORK_LIFT_CM * L.scale;
+  return points.map(([x, y]) => [px + (x - px) * cos - (y - py) * sin, py + (x - px) * sin + (y - py) * cos - lift] as const);
+}
+
+export function insidePolygon(points: ReadonlyArray<readonly [number, number]>, x: number, y: number): boolean {
+  let inside = false;
+  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+    const [xi, yi] = points[i]!;
+    const [xj, yj] = points[j]!;
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/** Anywhere on the jar as drawn: the glass body, the rim and the cork. Pure. */
+export function insideJar(L: JarLayout, sealed: boolean, x: number, y: number): boolean {
+  return insideJarBody(L, x, y) || insideRim(L, x, y) || insidePolygon(corkOutline(L, sealed), x, y);
+}
+
 // ─── Static layers (rebuilt on resize) ───────────────────────────────────────
 
 function paintSubstrateTexture(ctx: CanvasRenderingContext2D, L: JarLayout, decor: Decor): void {
@@ -1096,7 +1226,7 @@ function paintCorkLifted(ctx: CanvasRenderingContext2D, L: JarLayout, decor: Dec
   ctx.save();
   ctx.translate(0, -CORK_LIFT_CM * s);
   ctx.translate(pivotX, pivotY);
-  ctx.rotate(-0.16);
+  ctx.rotate(CORK_TILT);
   ctx.translate(-pivotX, -pivotY);
   ctx.beginPath();
   ctx.moveTo(L.centerX - c.halfBottom, c.bottom);
@@ -1526,9 +1656,13 @@ function paintMoss(ctx: CanvasRenderingContext2D, L: JarLayout, decor: Decor, st
   }
 }
 
-/** The lowest the dew reaches on the glass: just over the moss, or the water line in a flood (canvas px). */
+/** The lowest the dew reaches on the glass: just over the moss, or the water line in a flood (canvas px). Pure. */
+export function dewFloorY(L: JarLayout, standingCm: number): number {
+  return Math.min(L.surfaceY - 1.6 * L.scale, L.surfaceY - (standingCm + MENISCUS_RISE_CM) * L.scale);
+}
+
 function dewFloor(L: JarLayout, water: Hydrology): number {
-  return Math.min(L.surfaceY - 1.6 * L.scale, L.surfaceY - (water.standingCm + MENISCUS_RISE_CM) * L.scale);
+  return dewFloorY(L, water.standingCm);
 }
 
 function paintDew(
@@ -1831,18 +1965,45 @@ function paintFauna(ctx: CanvasRenderingContext2D, L: JarLayout, habitat: Habita
   }
   for (const iso of world.isopods) if (below(iso)) drawPillBug(ctx, L, iso, dead, palette.submerged);
   paintWaterSurface(ctx, L, habitat, world.ripples, time, palette);
-  const level = L.surfaceY - habitat.waterLevel * s;
-  const girth = SPRINGTAIL_LENGTH_CM * 2 * s * 0.32;
   for (const st of world.springtails) {
     if (st.zone === 'soil') continue;
-    // Rafters ride the surface film, bobbing with its ripples.
-    const y =
-      st.zone === 'water' && !st.hop
-        ? level - (meniscusLiftCm(st.x) + waveHeightCm(st.x, world.ripples, time)) * s - girth * 0.45
-        : L.surfaceY - st.y * s;
-    drawSpringtail(ctx, L.innerLeft + st.x * s, y, s, -st.angle, health, 1, palette);
+    const mark = springtailMark(L, habitat, st, world.ripples, time);
+    drawSpringtail(ctx, mark.x, mark.y, s, -st.angle, health, 1, palette);
   }
   for (const iso of world.isopods) if (!below(iso)) drawPillBug(ctx, L, iso, dead, palette);
+}
+
+/** Where an animal is drawn (canvas px), and half the width and height of its drawn body. */
+export interface Mark {
+  readonly x: number;
+  readonly y: number;
+  readonly halfW: number;
+  readonly halfH: number;
+}
+
+/** The centre of a pill bug's body as drawPillBug draws it: walking, rolled into a ball, on its back or on the glass. Pure. */
+export function isopodMark(L: JarLayout, iso: Isopod): Mark {
+  const s = L.scale;
+  const rolled = iso.mode !== 'drowned' && iso.curl >= 0.5;
+  // The body (or the ball) rises from its feet; on the glass, "up" points into the jar.
+  const lift = rolled ? 0.4 * s * (0.8 + 0.2 * iso.curl) : (ISOPOD_HEIGHT_CM * s) / 2;
+  const along = rolled ? lift : (ISOPOD_LENGTH_CM * s) / 2;
+  const y = L.surfaceY - iso.y * s;
+  if (iso.wall < 0) return { x: L.innerLeft + lift, y, halfW: lift, halfH: along };
+  if (iso.wall > 0) return { x: L.innerRight - lift, y, halfW: lift, halfH: along };
+  return { x: L.innerLeft + iso.x * s, y: y - lift, halfW: along, halfH: lift };
+}
+
+/** Where drawSpringtail puts a springtail: rafters ride the surface film, bobbing with its ripples. Pure. */
+export function springtailMark(L: JarLayout, habitat: Habitat, st: Springtail, ripples: readonly Ripple[], time: number): Mark {
+  const s = L.scale;
+  const half = SPRINGTAIL_LENGTH_CM * s; // drawn at twice life size
+  const girth = SPRINGTAIL_LENGTH_CM * 2 * s * 0.32;
+  const y =
+    st.zone === 'water' && !st.hop
+      ? L.surfaceY - habitat.waterLevel * s - (meniscusLiftCm(st.x) + waveHeightCm(st.x, ripples, time)) * s - girth * 0.45
+      : L.surfaceY - st.y * s;
+  return { x: L.innerLeft + st.x * s, y, halfW: half, halfH: half };
 }
 
 function drawPillBug(ctx: CanvasRenderingContext2D, L: JarLayout, iso: Isopod, dead: boolean, p: CreaturePalette): void {

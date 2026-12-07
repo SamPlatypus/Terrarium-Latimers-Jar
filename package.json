@@ -1,7 +1,7 @@
 {
   "name": "latimers-jar",
-  "version": "0.4.0",
-  "description": "Latimer's Jar \u2014 a fully offline sealed-terrarium micro-ecosystem simulator (Phase 1: mass-conserving engine + static cutaway scene).",
+  "version": "0.5.0",
+  "description": "Latimer's Jar — a fully offline sealed-terrarium micro-ecosystem simulator (Phase 1: mass-conserving engine + static cutaway scene).",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -19,6 +19,7 @@
     "test:e2e": "vite build && playwright test"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.0",
     "@playwright/test": "1.63.0",
     "typescript": "7.0.2",
     "vite": "8.3.8",

@@ -16,7 +16,7 @@
 export const JAR_FORMAT = 'latimers-jar';
 export const SCHEMA_VERSION = 1;
 /** The app that wrote a file; informational only. */
-export const APP_VERSION = '0.4.0';
+export const APP_VERSION = '0.5.0';
 
 /** A parsed document, before validation: untrusted, so a migration must only read what it knows. */
 export type RawDocument = Record<string, unknown>;

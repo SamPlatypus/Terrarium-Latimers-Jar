@@ -5,8 +5,9 @@
  * conditions), advances it with the fixed-step engine on the telemetry
  * sampling grid, applies disturbances (unsealing, pouring, syphoning), runs
  * the fauna — feeding drownings back into the state — routes pointer input
- * (loupe drags versus taps on animals) and hands read-only views to the
- * renderer and the HUD. Saved jars (the autosave, three slots, exported
+ * (loupe drags, field-guide taps, or taps on animals; the loupe and the guide
+ * are never on together) and hands read-only views to the renderer, the HUD
+ * and the field guide. Saved jars (the autosave, three slots, exported
  * files) come and go only through src/save: a load is validated in full
  * before installJar swaps it in, in one step.
  */
@@ -37,6 +38,10 @@ import {
 } from './render/fauna';
 import { habitatFor } from './render/habitat';
 import { createJarRenderer, type Insets, type LoupeView } from './render/jarCanvas';
+import { createGuide } from './guide/controller';
+import { GUIDE_UI, targetKey, type GuideSnapshot } from './guide/entries';
+import { animalTargets, hitTest, type GuideScene } from './guide/hitTest';
+import { nextInspectMode, type InspectMode, type InspectTool } from './guide/modes';
 import {
   FIELD_CAPACITY_MM,
   LIGHT_LEVELS,
@@ -332,6 +337,7 @@ function boot(): void {
         clock.reset();
         forceEnv = frameDirty = true;
         markDirty();
+        guide.jarChanged();
         hud.announce('The jar is freshly sealed again.');
       },
       onLightChange(name) {
@@ -378,12 +384,45 @@ function boot(): void {
         setDrawer(!drawerOpen);
       },
       onToggleLoupe() {
-        setLoupe(!loupe.active);
+        setInspect('loupe', inspect !== 'loupe');
+      },
+      onToggleGuide() {
+        setInspect('guide', inspect !== 'guide');
       },
     },
     history,
     { saves: saves.root },
   );
+
+  // ── Field guide (a preference of this page only: never saved) ──
+  /** The jar as drawn, for the guide's hit-testing and its ring. */
+  const guideScene = (): GuideScene => {
+    const drawn = displayState();
+    return { layout: renderer.layout, state: drawn, habitat: habitatFor(drawn), world, sealed: params.sealed ?? true, time: waterClock };
+  };
+  /** The live jar, for the cards' "Right now". */
+  const guideSnapshot = (): GuideSnapshot => ({
+    state,
+    sealed: params.sealed ?? true,
+    lightLevel: params.lightLevel,
+    env: environmentAt(state.simTimeMinutes, params),
+    world,
+    habitat: habitatFor(state),
+  });
+  const guide = createGuide({
+    app,
+    anchor: top,
+    canvas,
+    stage,
+    reducedMotion,
+    scene: guideScene,
+    snapshot: guideSnapshot,
+    topZone: () => top.getBoundingClientRect().bottom,
+    redraw: () => {
+      frameDirty = true;
+    },
+    focusToggle: () => hud.focusGuideToggle(),
+  });
 
   function setPlaying(next: boolean): void {
     if (next === playing) return;
@@ -464,6 +503,7 @@ function boot(): void {
     forceEnv = frameDirty = true;
     markDirty();
     autosaver.markChanged();
+    guide.jarChanged();
   }
 
   function refreshSlots(): void {
@@ -532,8 +572,14 @@ function boot(): void {
     showSaveNotice(app, noticeText(start));
   }
 
-  function setLoupe(active: boolean): void {
-    if (active && !loupe.placed) {
+  // ── Inspecting: the loupe or the field guide, never both ──
+  let inspect: InspectMode = 'none';
+  function setInspect(tool: InspectTool, on: boolean): void {
+    const next = nextInspectMode(inspect, tool, on);
+    if (next === inspect) return;
+    inspect = next;
+    const loupeOn = next === 'loupe';
+    if (loupeOn && !loupe.placed) {
       // Start on the first pill bug, the most rewarding thing to look at — even up on the glass.
       const habitat = habitatFor(displayState());
       const iso = world.isopods[0];
@@ -542,13 +588,21 @@ function boot(): void {
       loupe.y = centre ? centre.y : habitat.litterTop + 0.2;
       loupe.placed = true;
     }
-    loupe.active = active;
+    loupe.active = loupeOn;
     drag = null;
-    hud.setLoupeActive(active);
-    canvas.classList.toggle('is-inspecting', active);
+    // Both toggles change together, in the same frame.
+    hud.setLoupeActive(loupeOn);
+    hud.setGuideActive(next === 'guide');
+    guide.setActive(next === 'guide');
+    canvas.classList.toggle('is-inspecting', loupeOn);
+    canvas.classList.toggle('is-guiding', next === 'guide');
+    canvas.classList.remove('is-over-animal');
     frameDirty = true;
-    hud.announce(active ? 'Loupe on: drag across the jar to inspect it.' : 'Loupe off.');
+    hud.announce(
+      loupeOn ? 'Loupe on: drag across the jar to inspect it.' : next === 'guide' ? GUIDE_UI.on : tool === 'loupe' ? 'Loupe off.' : GUIDE_UI.off,
+    );
   }
+  const setLoupe = (active: boolean): void => setInspect('loupe', active);
 
   // ── Sizing ──
   const measureInsets = (): Insets => {
@@ -566,12 +620,13 @@ function boot(): void {
     const box = canvas.getBoundingClientRect();
     renderer.resize(box.width, box.height, window.devicePixelRatio || 1, measureInsets());
     forceEnv = frameDirty = true;
+    guide.relayout();
   };
   new ResizeObserver(resize).observe(stage);
   window.addEventListener('resize', resize);
   resize();
 
-  // ── Pointer: drag the loupe when it is on, otherwise touch the animals ──
+  // ── Pointer: drag the loupe, open a guide card, or touch the animals ──
   const pointerPoint = (event: PointerEvent): { x: number; y: number } => {
     const box = canvas.getBoundingClientRect();
     return { x: event.clientX - box.left, y: event.clientY - box.top };
@@ -587,6 +642,12 @@ function boot(): void {
   canvas.addEventListener('pointerdown', (event) => {
     if (drawerOpen || (event.pointerType === 'mouse' && event.button !== 0)) return;
     const point = pointerPoint(event);
+    if (inspect === 'guide') {
+      // A card, not a poke: the animals are left alone.
+      event.preventDefault();
+      guide.tap(point.x, point.y);
+      return;
+    }
     if (loupe.active) {
       const view = loupeView();
       const hit = renderer.loupeHit(view, point.x, point.y);
@@ -633,11 +694,16 @@ function boot(): void {
       moveLoupeTo(point.x + drag.offsetX, point.y + drag.offsetY);
       return;
     }
-    if (event.pointerType !== 'mouse' || loupe.active) return;
+    if (event.pointerType !== 'mouse' || inspect !== 'none') return;
     // Show that the pill bugs can be touched.
     const cm = renderer.toJarCm(point.x, point.y);
     const over = isopodAt(world, cm.x, cm.y, TOUCH_RADIUS_PX / renderer.layout.scale, habitatFor(state)) !== null;
     canvas.classList.toggle('is-over-animal', over);
+  });
+
+  // A guide tap moves focus to the card it opens: the canvas must not take it back.
+  canvas.addEventListener('mousedown', (event) => {
+    if (inspect === 'guide') event.preventDefault();
   });
 
   const endDrag = (event: PointerEvent): void => {
@@ -650,7 +716,8 @@ function boot(): void {
   window.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
       if (drawerOpen) setDrawer(false);
-      else if (loupe.active) setLoupe(false);
+      else if (guide.current) guide.close('escape');
+      else if (inspect !== 'none') setInspect(inspect, false);
       return;
     }
     const target = event.target as HTMLElement | null;
@@ -678,7 +745,11 @@ function boot(): void {
         break;
       case 'l':
       case 'L':
-        setLoupe(!loupe.active);
+        setInspect('loupe', inspect !== 'loupe');
+        break;
+      case 'g':
+      case 'G':
+        setInspect('guide', inspect !== 'guide');
         break;
       case 't':
       case 'T':
@@ -695,6 +766,7 @@ function boot(): void {
 
   if (query.has('drawer')) setDrawer(true);
   if (query.has('loupe')) setLoupe(true);
+  if (query.has('guide')) setInspect('guide', true);
 
   // Read-only handle for automated browser tests, only with ?debug in the URL.
   if (query.has('debug')) {
@@ -716,6 +788,13 @@ function boot(): void {
           const file = exportJar(host);
           return file.ok ? file.text : null;
         },
+        /** The field guide: on or off, what the open card is about, and how far the jar slid. */
+        guide: () => ({ active: guide.active, open: guide.current ? targetKey(guide.current) : null, pan: guide.pan }),
+        /** What a guide tap at canvas px (x, y) would land on, most important first. */
+        guideHit: (x: number, y: number) => hitTest(guideScene(), x, y).targets.map(targetKey),
+        /** Where each animal is drawn (canvas px). */
+        guideMarks: () =>
+          animalTargets(guideScene()).map((a) => ({ key: targetKey(a.target), x: a.mark.x, y: a.mark.y, drowned: a.drowned })),
       }),
     });
   }
@@ -813,8 +892,9 @@ function boot(): void {
         canvas.setAttribute('aria-label', description);
       }
     }
+    guide.tick(now);
     if (frameDirty) {
-      renderer.renderFrame({ world, health: state.healthStatus, time: waterClock }, loupe.active ? loupeView() : null);
+      renderer.renderFrame({ world, health: state.healthStatus, time: waterClock }, loupe.active ? loupeView() : null, guide.highlight());
       frameDirty = false;
     }
 
