@@ -1,10 +1,13 @@
 # Field guide: facts and confidence
 
-**Status: pending review.** Every real-world claim in the field guide
-(`src/guide/entries.ts`) is listed here with how confident we are in it and the
-kind of source a reviewer should check it against. Nothing has been checked
-against a source yet: the confidence levels are the author's judgement, and the
-claims are kept to general, well-established facts for that reason.
+**Status: pending review, apart from six sentences checked against sources.**
+Every real-world claim in the field guide (`src/guide/entries.ts`) is listed
+here with how confident we are in it and the kind of source a reviewer should
+check it against. Six "What it is" sentences were checked against sources and
+corrected in version 0.5.2; their rows say **checked against sources** in the
+Review column. Every other row is still **pending review**: its confidence
+level is the author's judgement, and the claims are kept to general,
+well-established facts for that reason.
 
 Rules the guide follows:
 
@@ -23,105 +26,108 @@ Rules the guide follows:
 Confidence: **high** — textbook-level, uncontroversial; **medium** — true in
 general but with exceptions, or worded loosely; **low** — uncertain (not used).
 
+Review: **checked against sources** — the claim was checked against the kind of
+source named, and the sentence corrected to match; **pending review** — not
+checked yet.
+
 ## What it is
 
 ### Pill bug
 
-| Sentence | Claim | Confidence | Suggested source |
-| --- | --- | --- | --- |
-| A pill bug is not an insect but a crustacean, from the same animal group as crabs and shrimps. | Pill bugs are terrestrial isopods: crustaceans in the class Malacostraca, as crabs and shrimps are. | high | Invertebrate zoology textbook; natural history museum guide to woodlice |
-| When something touches or startles it, it rolls into a tight, armoured ball. | Pill bugs (the rolling woodlice) defend themselves by rolling into a ball (conglobation). | high | Invertebrate zoology textbook; university extension fact sheet on pill bugs and sow bugs |
-| It needs damp places, because its body dries out quickly in dry air. | Terrestrial isopods lose water easily and depend on humid microhabitats. | high | Invertebrate physiology textbook; university extension fact sheet |
-| It feeds on rotting leaves and other decaying plant matter, helping to break it down. | Pill bugs are detritivores that speed the breakdown of leaf litter. | high | Soil ecology textbook; university extension fact sheet |
+| Sentence | Claim | Confidence | Suggested source | Review |
+| --- | --- | --- | --- | --- |
+| A pill bug is not an insect but a crustacean, from the same animal group as crabs and shrimps. | Pill bugs are terrestrial isopods: crustaceans in the class Malacostraca, as crabs and shrimps are. | high | Invertebrate zoology textbook; natural history museum guide to woodlice | pending review |
+| It has fourteen legs, and when startled it rolls into a tight, armoured ball. | Woodlice have seven pairs of walking legs; pill bugs roll into a ball. | high | Invertebrate zoology reference on woodlice | checked against sources |
+| It breathes through lung-like patches under its back end, which work only while damp, so it needs damp places. | Terrestrial isopods breathe through pleopodal lungs (respiratory pleopods) on the underside of the abdomen, which need moisture; they lose water easily. | high | Invertebrate zoology reference; review of woodlouse respiratory physiology | checked against sources |
+| It feeds on rotting leaves and other decaying plant matter, helping to break it down. | Pill bugs are detritivores that speed the breakdown of leaf litter. | high | Soil ecology textbook; university extension fact sheet | pending review |
 
 ### Springtail
 
-| Sentence | Claim | Confidence | Suggested source |
-| --- | --- | --- | --- |
-| Springtails are tiny six-legged animals, related to insects, that live in soil and leaf litter. | Springtails (Collembola) are small six-legged hexapods, closely related to insects, abundant in soil and litter. | high | Soil biology textbook; entomology reference on Collembola |
-| Most have a forked spring, called a furcula, tucked under the body to fling them into the air. | Most springtails carry a forked jumping organ, the furcula, folded under the abdomen; some groups lack it. | high | Entomology reference on Collembola |
-| Many eat fungi, such as moulds, and decaying plant matter. | Many springtails feed on fungi and decaying organic matter (diets vary between species). | high | Soil biology textbook |
-| Their skin repels water so well that many kinds can float on a water surface. | Springtail cuticle is strongly water-repellent, and many species can rest on a water surface. | high | Peer-reviewed study of springtail cuticle; entomology reference |
+| Sentence | Claim | Confidence | Suggested source | Review |
+| --- | --- | --- | --- | --- |
+| Springtails are tiny six-legged animals, related to insects, that live in soil and leaf litter. | Springtails (Collembola) are small six-legged hexapods, closely related to insects, abundant in soil and litter. | high | Soil biology textbook; entomology reference on Collembola | pending review |
+| Most have a forked spring, called a furcula, tucked under the body to fling them into the air. | Most springtails carry a forked jumping organ, the furcula, folded under the abdomen; some groups lack it. | high | Entomology reference on Collembola | pending review |
+| Many eat fungi, such as moulds, and decaying plant matter. | Many springtails feed on fungi and decaying organic matter (diets vary between species). | high | Soil biology textbook | pending review |
+| Their skin repels water so well that many kinds can float on a water surface. | Springtail cuticle is strongly water-repellent, and many species can rest on a water surface. | high | Peer-reviewed study of springtail cuticle; entomology reference | pending review |
 
 ### Moss
 
-| Sentence | Claim | Confidence | Suggested source |
-| --- | --- | --- | --- |
-| Moss is a small plant with no flowers or seeds. | Mosses are small non-flowering plants (bryophytes) that do not make seeds. | high | Botany textbook; botanic garden bryophyte guide |
-| It spreads by spores, tiny specks as fine as dust that drift to new places. | Mosses reproduce by dust-fine spores carried by air (they also spread from fragments). | high | Botany textbook |
-| Like other plants, it uses light to turn carbon dioxide gas and water into food, giving off oxygen. | Mosses photosynthesise, taking in CO₂ and water and releasing O₂. | high | Biology textbook |
-| It has no true roots, so it soaks up water all over its leaves and stems. | Mosses have rhizoids, not true roots, and many take up water over their whole surface. | high | Botany textbook; bryology reference |
+| Sentence | Claim | Confidence | Suggested source | Review |
+| --- | --- | --- | --- | --- |
+| Moss is a small plant with no flowers or seeds. | Mosses are small non-flowering plants (bryophytes) that do not make seeds. | high | Botany textbook; botanic garden bryophyte guide | pending review |
+| It spreads by spores, tiny specks as fine as dust that drift to new places. | Mosses reproduce by dust-fine spores carried by air (they also spread from fragments). | high | Botany textbook | pending review |
+| Like other plants, it uses light to turn carbon dioxide gas and water into food, giving off oxygen. | Mosses photosynthesise, taking in CO₂ and water and releasing O₂. | high | Biology textbook | pending review |
+| It has no true roots, so most kinds soak up water all over their leaves and stems. | Mosses have rhizoids, not true roots, and many take up water over their whole surface. (Hedged to "most kinds" because some mosses also conduct water internally.) | high | Botany textbook; bryology reference | checked against sources |
 
 ### Leaf litter
 
-| Sentence | Claim | Confidence | Suggested source |
-| --- | --- | --- | --- |
-| Leaf litter is the layer of fallen leaves and bits of old plants lying on the soil. | Definition of leaf litter. | high | Soil ecology textbook; forestry glossary |
-| Decomposers, tiny living things such as moulds and bacteria, slowly break it down. | Fungi and bacteria decompose leaf litter. | high | Soil ecology textbook |
-| As they feed, decomposers use oxygen and give off carbon dioxide gas. | Aerobic decomposition consumes O₂ and releases CO₂. | high | Soil ecology or biochemistry textbook |
-| This returns nutrients, the substances plants need to grow, to the soil. | Decomposition releases plant nutrients back into the soil. | high | Soil ecology textbook |
+| Sentence | Claim | Confidence | Suggested source | Review |
+| --- | --- | --- | --- | --- |
+| Leaf litter is the layer of fallen leaves and bits of old plants lying on the soil. | Definition of leaf litter. | high | Soil ecology textbook; forestry glossary | pending review |
+| Decomposers, tiny living things such as moulds and bacteria, slowly break it down. | Fungi and bacteria decompose leaf litter. | high | Soil ecology textbook | pending review |
+| As they feed, decomposers use oxygen and give off carbon dioxide gas. | Aerobic decomposition consumes O₂ and releases CO₂. | high | Soil ecology or biochemistry textbook | pending review |
+| This returns nutrients, the substances plants need to grow, to the soil. | Decomposition releases plant nutrients back into the soil. | high | Soil ecology textbook | pending review |
 
 ### Standing water
 
-| Sentence | Claim | Confidence | Suggested source |
-| --- | --- | --- | --- |
-| This is water standing on top of the soil, because every pore below is already full. | In this sealed jar, water stands on the surface only once the substrate below is saturated. | high | Soil physics textbook (saturation and ponding) |
-| Oxygen spreads through water about ten thousand times more slowly than through air. | The diffusion coefficient of O₂ is about 0.2 cm²/s in air and about 2 × 10⁻⁵ cm²/s in water: a ratio of roughly 10⁴. | high | Physical chemistry or soil physics textbook (diffusion coefficients) |
-| So moss, leaves and soil life under water can run short of oxygen. | Flooding cuts the oxygen supply to submerged plants and soil organisms. | high | Soil ecology textbook; plant physiology textbook (flooding stress) |
-| Water clings to clean glass, so its edge curves up the wall; this curve is called a meniscus. | Water wets clean glass, forming a concave meniscus. | high | Physics textbook (surface tension and wetting) |
+| Sentence | Claim | Confidence | Suggested source | Review |
+| --- | --- | --- | --- | --- |
+| This water sits on top because every pore below is full, or because dry peat repels water. | Water ponds on a saturated substrate, and dried peat-based mixes are water-repellent and can make water pool. | high | Horticulture extension guidance on hydrophobic potting mix | checked against sources |
+| Oxygen spreads through water about ten thousand times more slowly than through air. | The diffusion coefficient of O₂ is about 0.2 cm²/s in air and about 2 × 10⁻⁵ cm²/s in water: a ratio of roughly 10⁴. | high | Physical chemistry or soil physics textbook (diffusion coefficients) | pending review |
+| So moss, leaves and soil life under water can run short of oxygen. | Flooding cuts the oxygen supply to submerged plants and soil organisms. | high | Soil ecology textbook; plant physiology textbook (flooding stress) | pending review |
+| Water clings to clean glass, so its edge curves up the wall; this curve is called a meniscus. | Water wets clean glass, forming a concave meniscus. | high | Physics textbook (surface tension and wetting) | pending review |
 
 ### Soil
 
-| Sentence | Claim | Confidence | Suggested source |
-| --- | --- | --- | --- |
-| Potting soil like this is made mostly from plant fibres, and is full of tiny holes called pores. | Coir- and peat-based potting mixes are mostly organic fibre with a high pore space. | high | Horticulture extension publication on growing media |
-| The pores hold both water and air, and the living things in soil need both. | Soil pore space holds water and air; soil organisms need both. | high | Soil science textbook |
-| When water fills every pore, the soil is waterlogged, and oxygen reaches the life inside only very slowly. | Saturated soil has no air-filled pores, so oxygen arrives only by slow diffusion through water. | high | Soil science textbook (soil aeration) |
+| Sentence | Claim | Confidence | Suggested source | Review |
+| --- | --- | --- | --- | --- |
+| Potting soil like this is made mostly from plant fibres, and is full of tiny holes called pores. | Coir- and peat-based potting mixes are mostly organic fibre with a high pore space. | high | Horticulture extension publication on growing media | pending review |
+| The pores hold both water and air, and the living things in soil need both. | Soil pore space holds water and air; soil organisms need both. | high | Soil science textbook | pending review |
+| When water fills every pore, the soil is waterlogged, and oxygen reaches the life inside only very slowly. | Saturated soil has no air-filled pores, so oxygen arrives only by slow diffusion through water. | high | Soil science textbook (soil aeration) | pending review |
 
 ### Drainage layers
 
-| Sentence | Claim | Confidence | Suggested source |
-| --- | --- | --- | --- |
-| At the bottom, a layer of clay balls leaves big gaps where extra water can collect. | A layer of expanded clay balls has large gaps that hold excess water below the soil. | high | Horticulture extension publication; terrarium building guide (for the practice) |
-| A sheet of mesh stops the soil from washing down between the balls. | A mesh separator keeps substrate from migrating into the drainage layer. | high | Terrarium building guide (for the practice) |
-| Many builders also add a thin layer of charcoal, though people disagree about how much it helps. | Charcoal layers are common in terrarium builds; their benefit is disputed. | high | Terrarium building guides (practice); horticulture research or extension notes (the dispute) |
-| Even with these layers, a sealed jar keeps every drop of water, so careful watering matters most. | A sealed jar has no outlet: drainage layers store water but cannot remove it. | high | Physics of closed systems; horticulture extension publication |
+| Sentence | Claim | Confidence | Suggested source | Review |
+| --- | --- | --- | --- | --- |
+| At the bottom, a layer of clay balls leaves big gaps where extra water can collect. | A layer of expanded clay balls has large gaps that hold excess water below the soil. | high | Horticulture extension publication; terrarium building guide (for the practice) | pending review |
+| A sheet of mesh stops the soil from washing down between the balls. | A mesh separator keeps substrate from migrating into the drainage layer. | high | Terrarium building guide (for the practice) | pending review |
+| Many builders also add a thin layer of charcoal, though people disagree about how much it helps. | Charcoal layers are common in terrarium builds; their benefit is disputed. | high | Terrarium building guides (practice); horticulture research or extension notes (the dispute) | pending review |
+| Even with these layers, a sealed jar keeps every drop of water, so careful watering matters most. | A sealed jar has no outlet: drainage layers store water but cannot remove it. | high | Physics of closed systems; horticulture extension publication | pending review |
 
 ### Dew on the glass
 
-| Sentence | Claim | Confidence | Suggested source |
-| --- | --- | --- | --- |
-| Warm air can hold more water vapour, the invisible gas form of water, than cool air. | Saturation vapour pressure rises with temperature. | high | Physics or meteorology textbook |
-| On cool glass, some of that vapour turns back into liquid drops: this is condensation. | Vapour condenses on surfaces below the air's dew point. | high | Physics or meteorology textbook |
-| When drops grow heavy enough, they run down the glass, carrying water back to the soil. | Condensed drops coalesce and run down vertical surfaces. | high | Physics textbook; direct observation |
-| In a sealed jar, water goes round and round like this, in a tiny water cycle. | Evaporation, condensation and run-off recycle water inside a closed terrarium. | high | Earth science textbook (water cycle); terrarium guide |
+| Sentence | Claim | Confidence | Suggested source | Review |
+| --- | --- | --- | --- | --- |
+| The warmer it is, the more water can stay as vapour: water as an invisible gas. | Saturation vapour pressure depends on temperature; air does not "hold" vapour (a common myth). | high | Meteorology textbook; atmospheric science tutorial on water vapour myths | checked against sources |
+| On cool glass, some of that vapour turns back into liquid drops: this is condensation. | Vapour condenses on surfaces below the air's dew point. | high | Physics or meteorology textbook | pending review |
+| When drops grow heavy enough, they run down the glass, carrying water back to the soil. | Condensed drops coalesce and run down vertical surfaces. | high | Physics textbook; direct observation | pending review |
+| In a sealed jar, water goes round and round like this, in a tiny water cycle. | Evaporation, condensation and run-off recycle water inside a closed terrarium. | high | Earth science textbook (water cycle); terrarium guide | pending review |
 
 ### Air
 
-| Sentence | Claim | Confidence | Suggested source |
-| --- | --- | --- | --- |
-| The space above the soil, called the headspace, is full of air: a mix of invisible gases. | Air is a mixture of gases; "headspace" names the gas space above the contents of a container. | high | Chemistry textbook; packaging or lab glossary |
-| Fresh air is about one-fifth oxygen, the gas animals and plants use to get energy from food. | Dry air is about 21 % oxygen by volume; aerobic respiration uses oxygen to release energy from food. | high | Atmospheric science reference (composition of dry air); biology textbook |
-| In a sealed jar, plants like the moss put back the oxygen that animals and rotting leaves use up. | Photosynthesis by plants replaces oxygen consumed by respiration and decomposition. | high | Biology textbook |
+| Sentence | Claim | Confidence | Suggested source | Review |
+| --- | --- | --- | --- | --- |
+| The space above the soil, called the headspace, is full of air: a mix of invisible gases. | Air is a mixture of gases; "headspace" names the gas space above the contents of a container. | high | Chemistry textbook; packaging or lab glossary | pending review |
+| Fresh air is about one-fifth oxygen, the gas animals and plants use to get energy from food. | Dry air is about 21 % oxygen by volume; aerobic respiration uses oxygen to release energy from food. | high | Atmospheric science reference (composition of dry air); biology textbook | pending review |
+| In a sealed jar, plants like the moss put back the oxygen that animals and rotting leaves use up. | Photosynthesis by plants replaces oxygen consumed by respiration and decomposition. | high | Biology textbook | pending review |
 
 ### Cork
 
-| Sentence | Claim | Confidence | Suggested source |
-| --- | --- | --- | --- |
-| Cork is the light, springy bark of the cork oak tree. | Cork is the outer bark of the cork oak, Quercus suber. | high | Botany or forestry reference |
-| It is peeled off the living tree, and new bark grows back over several years. | Cork is harvested without felling the tree, and the bark regrows between harvests (typically about a decade). | high | Forestry or agricultural extension source on cork production |
-| It is full of tiny air-filled cells, so it squashes to fit a jar’s neck tightly. | Cork tissue is made of small gas-filled cells, which make it compressible and resilient. | high | Materials science reference on cork |
-| With the cork out, air and moisture can drift in and out of the jar. | An open neck lets gases and water vapour exchange with the room. | high | Physics textbook (diffusion) |
+| Sentence | Claim | Confidence | Suggested source | Review |
+| --- | --- | --- | --- | --- |
+| Cork is the light, springy bark of the cork oak tree. | Cork is the outer bark of the cork oak, Quercus suber. | high | Botany or forestry reference | pending review |
+| It is peeled off the living tree, and new bark grows back, ready to harvest again in about nine years. | Cork oak bark is harvested without felling the tree, and regrows for harvest about every nine years. | high | Cork-industry or forestry source on cork harvesting | checked against sources |
+| It is full of tiny air-filled cells, so it squashes to fit a jar’s neck tightly. | Cork tissue is made of small gas-filled cells, which make it compressible and resilient. | high | Materials science reference on cork | pending review |
+| With the cork out, air and moisture can drift in and out of the jar. | An open neck lets gases and water vapour exchange with the room. | high | Physics textbook (diffusion) | pending review |
 
 ## In this model (real-world second sentences)
 
-| Sentence | Claim | Confidence | Suggested source |
-| --- | --- | --- | --- |
-| Many real mosses can dry out almost completely and recover when watered again. | Many mosses are desiccation tolerant. | high | Bryology reference; plant physiology textbook |
-| Real flooded litter keeps rotting slowly without oxygen, giving off gases such as methane. | Anaerobic decomposition continues slowly and can produce methane. | high | Soil microbiology textbook; wetland ecology textbook |
-| Real water holds a little of both gases, which fish and water plants rely on. | O₂ and CO₂ dissolve in water; aquatic life depends on dissolved gases. | high | Chemistry textbook; freshwater ecology textbook |
-| Real corks let tiny amounts of gas creep through, very slowly. | Cork stoppers have a small but non-zero gas permeability. | high | Materials science or wine-closure research literature |
-| In a real jar, its body would slowly rot and feed the soil. | Dead invertebrates are decomposed and their nutrients recycled. | high | Soil ecology textbook |
+| Sentence | Claim | Confidence | Suggested source | Review |
+| --- | --- | --- | --- | --- |
+| Many real mosses can dry out almost completely and recover when watered again. | Many mosses are desiccation tolerant. | high | Bryology reference; plant physiology textbook | pending review |
+| Real flooded litter keeps rotting slowly without oxygen, giving off gases such as methane. | Anaerobic decomposition continues slowly and can produce methane. | high | Soil microbiology textbook; wetland ecology textbook | pending review |
+| Real corks let tiny amounts of gas creep through, very slowly. | Cork stoppers have a small but non-zero gas permeability. | high | Materials science or wine-closure research literature | pending review |
+| In a real jar, its body would slowly rot and feed the soil. | Dead invertebrates are decomposed and their nutrients recycled. | high | Soil ecology textbook | pending review |
 
 The other second sentences restate the model, not the world ("So the
 springtails never grow or have young, and there are always 30", "So each has
@@ -130,20 +136,25 @@ daily rhythm…", "In between, its size stays the same…", "So when soil here i
 waterlogged, its decay simply stops…", "In other words, the pill bugs never
 grow or have young").
 
+Standing water's two sentences are both lines of Simplifications: the soil
+never becomes water-repellent (its "What it is" names dry peat as a second
+reason water can stand, which the model leaves out), and no CO₂ or O₂ dissolves
+in the soil water or the standing water.
+
 ## Right now (general statements)
 
 "Right now" reports numbers and states from the simulation; these are the
 general statements it makes about the real world along the way.
 
-| Sentence | Claim | Confidence | Suggested source |
-| --- | --- | --- | --- |
-| …and pill bugs breathe air. | Terrestrial isopods breathe air (through gill-like and lung-like organs on the underside). | high | Invertebrate zoology textbook |
-| Pill bugs hide from bright light and come out when it is dim. | Woodlice avoid light and are mostly active in darkness or dim light. | high | Animal behaviour textbook (classic woodlouse choice-chamber experiments) |
-| …kept dry by its water-repelling skin. | See the springtail cuticle row above. | high | As above |
-| Under water it swaps gases very slowly, so it makes much less food. | Submerged plants are limited by slow gas diffusion in water. | high | Plant physiology textbook (flooding stress) |
-| …its decomposers have stopped: oxygen cannot reach them fast enough. | In this model decomposition stops under water; in reality it slows and turns anaerobic, which the card's "In this model" says. | medium | Soil microbiology textbook |
-| Decomposers are slowly breaking it down, using oxygen and giving off carbon dioxide. | Aerobic decomposition. | high | Soil ecology textbook |
-| …so vapour condenses on the glass / dries off it. | Condensation on surfaces colder than the air's dew point; evaporation from warmer ones. | high | Physics or meteorology textbook |
+| Sentence | Claim | Confidence | Suggested source | Review |
+| --- | --- | --- | --- | --- |
+| …and pill bugs breathe air. | Terrestrial isopods breathe air (through gill-like and lung-like organs on the underside). | high | Invertebrate zoology textbook | pending review |
+| Pill bugs hide from bright light and come out when it is dim. | Woodlice avoid light and are mostly active in darkness or dim light. | high | Animal behaviour textbook (classic woodlouse choice-chamber experiments) | pending review |
+| …kept dry by its water-repelling skin. | See the springtail cuticle row above. | high | As above | pending review |
+| Under water it swaps gases very slowly, so it makes much less food. | Submerged plants are limited by slow gas diffusion in water. | high | Plant physiology textbook (flooding stress) | pending review |
+| …its decomposers have stopped: oxygen cannot reach them fast enough. | In this model decomposition stops under water; in reality it slows and turns anaerobic, which the card's "In this model" says. | medium | Soil microbiology textbook | pending review |
+| Decomposers are slowly breaking it down, using oxygen and giving off carbon dioxide. | Aerobic decomposition. | high | Soil ecology textbook | pending review |
+| …so vapour condenses on the glass / dries off it. | Condensation on surfaces colder than the air's dew point; evaporation from warmer ones. | high | Physics or meteorology textbook | pending review |
 
 ## Left out for lack of confidence
 
@@ -152,8 +163,10 @@ disputed, or would need a number we could not stand behind:
 
 - **Species details.** Which species of pill bug and springtail the jar
   holds, and traits of particular species (for example, that some lab
-  springtails are white and eyeless, or how a pill bug's breathing organs
-  work). The guide speaks of pill bugs and springtails in general.
+  springtails are white and eyeless). The guide speaks of pill bugs and
+  springtails in general. It now gives the general fact about how pill bugs
+  breathe (lung-like patches under the back end, which must stay damp); how
+  those breathing organs differ from species to species is still left out.
 - **How long a real pill bug survives under water.** It depends on the
   species, the temperature and the oxygen in the water. The two hours the
   cards mention is the model's figure and is always called that.
@@ -166,9 +179,7 @@ disputed, or would need a number we could not stand behind:
   hold extra water and that careful watering matters most.
 - **Whether charcoal keeps a terrarium "fresh" or "filters" it.** Disputed;
   the guide says only that people disagree.
-- **How quickly gas passes through a real cork,** and how many years
-  pass between cork harvests (the guide says "several years").
+- **How quickly gas passes through a real cork.** The guide says only that
+  it is very slow.
 - **How many springtails live in a patch of soil.** Counts vary enormously
   between soils and studies.
-- **That a pill bug has fourteen legs** (seven pairs). Well established, but
-  left out to keep the card short; a reviewer may add it.

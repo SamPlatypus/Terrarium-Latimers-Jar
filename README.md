@@ -37,12 +37,16 @@ biomass.
   - a **Guide index** that opens the same cards from the keyboard or a screen
     reader.
 
-  The guide text is **pending review**. Every factual claim in it is listed,
-  with a confidence level, in
+  The guide text is **pending review**, apart from six sentences checked
+  against sources in Phase 4b.2. Every factual claim in it is listed, with a
+  confidence level and whether it has been checked, in
   [docs/FIELD_GUIDE_FACTS.md](docs/FIELD_GUIDE_FACTS.md).
 - **Phase 4b.1** makes the moss easy to reach in the guide. An animal now
   opens only on its drawn body or just beside it, and one a tap just misses is
   offered under **Also here**.
+- **Phase 4b.2** corrects six guide sentences after checking them against
+  sources: dew on the glass, standing water, the cork, the moss, and a pill
+  bug's legs and breathing.
 
 | Desktop: loupe and telemetry drawer | Phone, dark theme: loupe on a pill bug |
 | --- | --- |
@@ -57,7 +61,7 @@ biomass.
 ```bash
 npm install          # dev tooling only: TypeScript, Vite, Vitest, Playwright
 npm run dev          # local dev server with hot reload
-npm test             # 293 unit tests, including the conservation proofs
+npm test             # 295 unit tests, including the conservation proofs
 npm run build        # type-check, then build dist/
 npm run test:e2e     # build, then 80 browser checks on phone and desktop
 npm run check        # type-check + unit tests + build
@@ -495,7 +499,7 @@ is at least 44 × 44 px.
 {
   "format": "latimers-jar",
   "schemaVersion": 1,
-  "appVersion": "0.5.1",
+  "appVersion": "0.5.2",
   "createdAt": "2026-12-06T10:42:00.000Z",
   "name": "Kitchen jar",
   "state": {
@@ -642,11 +646,15 @@ goes to the console only.
 
 ## Field guide
 
-> **Status: pending review.** The guide is written for a reader of about ten
-> and has not yet been checked by a biologist or a teacher. Every factual claim
-> in it is listed in [docs/FIELD_GUIDE_FACTS.md](docs/FIELD_GUIDE_FACTS.md)
-> with a confidence level and the kind of source to check it against, along
-> with the facts left out for lack of confidence.
+> **Status: pending review, apart from six sentences checked against
+> sources.** The guide is written for a reader of about ten and has not yet
+> been checked by a biologist or a teacher. In 0.5.2, six of its "What it is"
+> sentences were checked against sources and corrected: on dew, standing
+> water, the cork, the moss, and a pill bug's legs and breathing. The rest is
+> pending review. Every factual claim in the guide is listed in
+> [docs/FIELD_GUIDE_FACTS.md](docs/FIELD_GUIDE_FACTS.md) with a confidence
+> level, the kind of source to check it against and whether it has been
+> checked, along with the facts left out for lack of confidence.
 
 Press **Guide** (beside **Loupe**) or <kbd>G</kbd>, then tap anything in the
 jar. The guide and the loupe take turns: turning one on turns the other off,
@@ -734,7 +742,7 @@ autosave, a slot or an exported file.
 
 ## Verification
 
-`npm test` runs fifteen suites (293 tests):
+`npm test` runs fifteen suites (295 tests):
 
 - **`conservation.test.ts`**
   - Every reaction balances C, H, O and mass, and is equimolar in CO₂/O₂.
@@ -830,6 +838,11 @@ autosave, a slot or an exported file.
   - Each "What it is" has two to four sentences of at most 20 words. A number
     appears only where [the facts file](docs/FIELD_GUIDE_FACTS.md) rates the
     claim high.
+  - The facts file lists every "What it is" sentence the guide says, and no
+    other. Exactly the six corrected in 0.5.2 are marked checked against
+    sources; every other row is pending review.
+  - The old dew wording ("hold more water vapour") appears nowhere in the
+    guide.
   - Each "In this model" quotes a line of [Simplifications](#simplifications).
   - "Right now" covers:
     - each animal state: active, torpor, anoxic coma, under water with its
@@ -973,4 +986,6 @@ These are deliberate, and candidates for later phases:
 - Moss holds a fixed 4:1 water:dry ratio rather than drying and rewetting.
 - All four layers share one porosity, differing only in field capacity. The
   charcoal filters and absorbs nothing.
+- The soil never becomes water-repellent, however dry it gets: water stands on
+  it only once every pore below is full.
 - The cork seals perfectly: no gas or vapour crosses it while it is in.

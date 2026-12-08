@@ -76,8 +76,8 @@ export const GUIDE_ENTRIES: Readonly<Record<GuideEntryId, GuideEntry>> = {
     name: 'Pill bug',
     what: [
       'A pill bug is not an insect but a crustacean, from the same animal group as crabs and shrimps.',
-      'When something touches or startles it, it rolls into a tight, armoured ball.',
-      'It needs damp places, because its body dries out quickly in dry air.',
+      'It has fourteen legs, and when startled it rolls into a tight, armoured ball.',
+      'It breathes through lung-like patches under its back end, which work only while damp, so it needs damp places.',
       'It feeds on rotting leaves and other decaying plant matter, helping to break it down.',
     ],
     model: note(FIXED_MASSES, 'In other words, the pill bugs never grow or have young.'),
@@ -98,7 +98,7 @@ export const GUIDE_ENTRIES: Readonly<Record<GuideEntryId, GuideEntry>> = {
       'Moss is a small plant with no flowers or seeds.',
       'It spreads by spores, tiny specks as fine as dust that drift to new places.',
       'Like other plants, it uses light to turn carbon dioxide gas and water into food, giving off oxygen.',
-      'It has no true roots, so it soaks up water all over its leaves and stems.',
+      'It has no true roots, so most kinds soak up water all over their leaves and stems.',
     ],
     model: note(
       'Moss holds a fixed 4:1 water:dry ratio rather than drying and rewetting.',
@@ -121,14 +121,14 @@ export const GUIDE_ENTRIES: Readonly<Record<GuideEntryId, GuideEntry>> = {
   water: {
     name: 'Standing water',
     what: [
-      'This is water standing on top of the soil, because every pore below is already full.',
+      'This water sits on top because every pore below is full, or because dry peat repels water.',
       'Oxygen spreads through water about ten thousand times more slowly than through air.',
       'So moss, leaves and soil life under water can run short of oxygen.',
       'Water clings to clean glass, so its edge curves up the wall; this curve is called a meniscus.',
     ],
     model: note(
+      'The soil never becomes water-repellent, however dry it gets: water stands on it only once every pore below is full.',
       'No CO₂ or O₂ dissolves in the soil water or the standing water.',
-      'Real water holds a little of both gases, which fish and water plants rely on.',
     ),
   },
   soil: {
@@ -159,7 +159,7 @@ export const GUIDE_ENTRIES: Readonly<Record<GuideEntryId, GuideEntry>> = {
   dew: {
     name: 'Dew on the glass',
     what: [
-      'Warm air can hold more water vapour, the invisible gas form of water, than cool air.',
+      'The warmer it is, the more water can stay as vapour: water as an invisible gas.',
       'On cool glass, some of that vapour turns back into liquid drops: this is condensation.',
       'When drops grow heavy enough, they run down the glass, carrying water back to the soil.',
       'In a sealed jar, water goes round and round like this, in a tiny water cycle.',
@@ -185,7 +185,7 @@ export const GUIDE_ENTRIES: Readonly<Record<GuideEntryId, GuideEntry>> = {
     name: 'Cork',
     what: [
       'Cork is the light, springy bark of the cork oak tree.',
-      'It is peeled off the living tree, and new bark grows back over several years.',
+      'It is peeled off the living tree, and new bark grows back, ready to harvest again in about nine years.',
       'It is full of tiny air-filled cells, so it squashes to fit a jar’s neck tightly.',
       'With the cork out, air and moisture can drift in and out of the jar.',
     ],

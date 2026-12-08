@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest';
 import README from '../README.md?raw';
 import FACTS from '../docs/FIELD_GUIDE_FACTS.md?raw';
 import FIXTURE from './fixtures/phase-4a.jar.json?raw';
+import ENTRIES_SOURCE from '../src/guide/entries.ts?raw';
 import { ANNOUNCE_INTERVAL_MS, CategoryAnnouncer } from '../src/guide/announcer';
 import { MAX_ALSO, REFRESH_MS, alsoHere, indexItems, panToClear } from '../src/guide/controller';
 import {
@@ -52,8 +53,30 @@ const PHONE = computeJarLayout(390, 844, INSETS);
 const DESKTOP = computeJarLayout(1440, 900, INSETS);
 
 const BANNED = /\b(dead|died|death|lethal|killed|dying)\b/i;
-const NUMBER = /\d|\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|hundred|thousand|million|half|third|quarter|fifth|tenth|dozen)\b/i;
+const NUMBER =
+  /\d|\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|half|third|quarter|fifth|tenth|dozen)\b/i;
 const normalise = (text: string): string => text.replace(/\s+/g, ' ').trim();
+
+/** The "What it is" sentences corrected in 0.5.2 after checking them against sources. */
+const CHECKED_AGAINST_SOURCES = [
+  'The warmer it is, the more water can stay as vapour: water as an invisible gas.',
+  'This water sits on top because every pore below is full, or because dry peat repels water.',
+  'It is peeled off the living tree, and new bark grows back, ready to harvest again in about nine years.',
+  'It has no true roots, so most kinds soak up water all over their leaves and stems.',
+  'It has fourteen legs, and when startled it rolls into a tight, armoured ball.',
+  'It breathes through lung-like patches under its back end, which work only while damp, so it needs damp places.',
+];
+
+/** Every table row in FIELD_GUIDE_FACTS.md, or in the section under one heading, as trimmed cells (headers and rules left out). */
+function factRows(heading?: RegExp): string[][] {
+  const text = heading ? (FACTS.split(heading)[1]?.split(/^## /m)[0] ?? '') : FACTS;
+  return text
+    .split('\n')
+    .filter((line) => line.startsWith('|'))
+    .map((line) => line.split('|').slice(1, -1).map(normalise))
+    .filter((cells) => cells[0] !== 'Sentence' && !/^-+$/.test(cells[0] ?? ''));
+}
+
 const words = (sentence: string): number => sentence.trim().split(/\s+/).length;
 
 const pillBug = (id: number): GuideTarget => ({ entry: 'pillbug', id });
@@ -191,6 +214,48 @@ describe('field guide entries', () => {
         if (NUMBER.test(sentence)) expect(confidence, sentence).toBe('high');
       }
     }
+    // The number words the guide uses are caught, the teens included.
+    for (const phrase of ['fourteen legs', 'about nine years', 'one-fifth oxygen', 'ten thousand times']) expect(NUMBER.test(phrase), phrase).toBe(true);
+  });
+
+  it('no longer says that warm air can "hold more water vapour", anywhere in the guide', () => {
+    const jar = freshJar();
+    const text = [
+      ...GUIDE_ORDER.flatMap((id) => [GUIDE_ENTRIES[id].name, ...GUIDE_ENTRIES[id].what, ...GUIDE_ENTRIES[id].model.sentences]),
+      ...DROWNED_MODEL.sentences,
+      ...Object.values(GUIDE_UI),
+      ...indexItems(jar.world).map((item) => item.label),
+      ...everyCase().flatMap(({ target, snapshot }) => {
+        const now = liveText(target, snapshot);
+        return [now.text, now.announcement];
+      }),
+      ENTRIES_SOURCE, // every string in the module, shown or not
+    ].map(normalise);
+    const myth = /\bholds?\s+more\s+(water\s+)?vapou?r\b/i;
+    for (const line of text) expect(line).not.toMatch(myth);
+    expect(text.join(' ').toLowerCase()).not.toContain('hold more water vapour');
+    expect(GUIDE_ENTRIES.dew.what[0]).toBe('The warmer it is, the more water can stay as vapour: water as an invisible gas.');
+  });
+
+  it('marks the six corrected sentences "checked against sources" in FIELD_GUIDE_FACTS.md, every other row "pending review", and lists no sentence the guide no longer says', () => {
+    const rows = factRows();
+    expect(rows.length).toBeGreaterThan(40);
+    for (const cells of rows) {
+      expect(cells, cells[0]).toHaveLength(5);
+      expect(['checked against sources', 'pending review'], cells[0]).toContain(cells[4]);
+    }
+    const checked = rows.filter((cells) => cells[4] === 'checked against sources').map((cells) => cells[0]!);
+    expect([...checked].sort()).toEqual([...CHECKED_AGAINST_SOURCES].sort());
+
+    // One row per "What it is" sentence the guide says now, and no other.
+    const what = GUIDE_ORDER.flatMap((id) => GUIDE_ENTRIES[id].what);
+    for (const sentence of CHECKED_AGAINST_SOURCES) expect(what, sentence).toContain(sentence);
+    expect(factRows(/^## What it is$/m).map((cells) => cells[0]).sort()).toEqual([...what].sort());
+    // Each real-world second sentence of "In this model" is one the guide says now.
+    const model = [...GUIDE_ORDER.flatMap((id) => GUIDE_ENTRIES[id].model.sentences), ...DROWNED_MODEL.sentences];
+    const seconds = factRows(/^## In this model \(real-world second sentences\)$/m).map((cells) => cells[0]!);
+    expect(seconds.length).toBeGreaterThan(0);
+    for (const sentence of seconds) expect(model, sentence).toContain(sentence);
   });
 
   it('the index lists each pill bug, the springtails once, and every part of the jar', () => {
