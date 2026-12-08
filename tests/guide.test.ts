@@ -1,16 +1,17 @@
 /**
  * The field guide (Phase 4b): every entry's three parts, "Right now" for each
  * state an animal or a part of the jar can be in, coma-safe wording, the
- * README quotes and the fact sheet, what a tap lands on, the card following
- * one animal through a drowning, the loupe and the guide taking turns, and
- * saves that never carry the guide.
+ * README quotes and the fact sheet, what a tap lands on (since 4b.1, an
+ * animal only on or just beside its drawn body, with a near miss offered under
+ * "Also here"), the card following one animal through a drowning, the loupe
+ * and the guide taking turns, and saves that never carry the guide.
  */
 import { describe, expect, it } from 'vitest';
 import README from '../README.md?raw';
 import FACTS from '../docs/FIELD_GUIDE_FACTS.md?raw';
 import FIXTURE from './fixtures/phase-4a.jar.json?raw';
 import { ANNOUNCE_INTERVAL_MS, CategoryAnnouncer } from '../src/guide/announcer';
-import { MAX_ALSO, REFRESH_MS, indexItems, panToClear } from '../src/guide/controller';
+import { MAX_ALSO, REFRESH_MS, alsoHere, indexItems, panToClear } from '../src/guide/controller';
 import {
   DROWNED_MODEL,
   GUIDE_ENTRIES,
@@ -21,15 +22,25 @@ import {
   indexLabel,
   liveText,
   modelNote,
+  targetKey,
   type GuideEntryId,
   type GuideSnapshot,
   type GuideTarget,
 } from '../src/guide/entries';
-import { MIN_TARGET_PX, animalTargets, highlightFor, hitTest, type GuideScene } from '../src/guide/hitTest';
+import {
+  NEARBY_SQUARE_PX,
+  PILL_BUG_REACH_PX,
+  SPRINGTAIL_REACH_PX,
+  animalTargets,
+  highlightFor,
+  hitTest,
+  opens,
+  type GuideScene,
+} from '../src/guide/hitTest';
 import { nextInspectMode } from '../src/guide/modes';
 import { createFauna, settleFauna, type FaunaWorld } from '../src/render/fauna';
 import { habitatFor, mossSurfaceAt } from '../src/render/habitat';
-import { computeJarLayout, insideJar, isopodMark, springtailMark, type JarLayout } from '../src/render/jarCanvas';
+import { computeJarLayout, insideJar, isopodMark, springtailMark, type JarLayout, type Rect } from '../src/render/jarCanvas';
 import { captureJar, jarValidator, restoreLiveJar, serializeJar } from '../src/save/jarFile';
 import { APP_VERSION, SCHEMA_VERSION } from '../src/save/schema';
 import { ISOPOD_DROWNING_MINUTES, MINUTES_PER_HOUR } from '../src/simulation/constants';
@@ -48,6 +59,8 @@ const words = (sentence: string): number => sentence.trim().split(/\s+/).length;
 const pillBug = (id: number): GuideTarget => ({ entry: 'pillbug', id });
 const springtail = (id: number): GuideTarget => ({ entry: 'springtail', id });
 const place = (entry: Exclude<GuideEntryId, 'pillbug' | 'springtail'>): GuideTarget => ({ entry });
+/** Whether a point is in a rectangle, edges included, as the hit test reads one. */
+const inRect = (r: Rect, x: number, y: number): boolean => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
 
 /** What a card reads, for a jar as the harness runs it (optionally with another state, same world). */
 function snap(jar: Running, state: TerrariumState = jar.state): GuideSnapshot {
@@ -343,44 +356,162 @@ describe('what a tap lands on', () => {
     }
   });
 
-  it('lists what is under a tap in priority order, one of each kind', () => {
+  it('lists what is under a tap in priority order, one of each kind, with any animal it just missed second', () => {
     const drownedJar = floodedJar(600);
     play(drownedJar, 140, 1, 1);
     expect(drownedJar.world.isopods.some((iso) => iso.mode === 'drowned')).toBe(true);
+    const missedKinds = new Set<GuideEntryId>();
     for (const jar of [freshJar(), floodedJar(), drownedJar]) {
       const sc = scene(jar);
+      const animals = animalTargets(sc);
       for (let y = PHONE.corkTop - 10; y < PHONE.shelfY + 10; y += 3) {
         for (let x = PHONE.innerLeft - 30; x < PHONE.innerRight + 30; x += 3) {
           const targets = hitTest(sc, x, y).targets;
-          const ranks = targets.map((t) => rankOf(jar.world, t));
-          expect([...ranks].sort((a, b) => a - b), `${x},${y}: ${targets.map((t) => t.entry).join(',')}`).toEqual(ranks);
+          const where = `${x},${y}: ${targets.map(targetKey).join(',')}`;
+          const opened = new Set(animals.filter((a) => opens(a, x, y)).map((a) => targetKey(a.target)));
+          // Listed for "Also here" only: its square holds the tap, but the tap is too far from its body to open it.
+          const missed = targets.filter((t) => (t.entry === 'pillbug' || t.entry === 'springtail') && !opened.has(targetKey(t)));
+          expect(targets.slice(1, 1 + missed.length), where).toEqual(missed);
+          for (const t of missed) {
+            const animal = animals.find((a) => targetKey(a.target) === targetKey(t))!;
+            expect(inRect(animal.nearby, x, y), where).toBe(true);
+            missedKinds.add(t.entry);
+          }
+          // Every kind of animal whose square holds the tap is on the list, opened or missed.
+          if (targets.length > 0) {
+            for (const a of animals) if (inRect(a.nearby, x, y)) expect(targets.some((t) => t.entry === a.target.entry), where).toBe(true);
+          }
+          const ranks = targets.filter((t) => !missed.includes(t)).map((t) => rankOf(jar.world, t));
+          expect([...ranks].sort((a, b) => a - b), where).toEqual(ranks);
           expect(new Set(targets.map((t) => t.entry)).size).toBe(targets.length);
         }
       }
     }
+    expect([...missedKinds].sort()).toEqual(['pillbug', 'springtail']);
   });
 
-  it('gives every animal a target of at least 44 × 44 px, centred where it is drawn', () => {
-    const jar = floodedJar();
+  it('opens a pill bug within 8 px of its body and a springtail within 2 px, the same at every size, and offers either from a 44 px square', () => {
+    for (const layout of [PHONE, DESKTOP, computeJarLayout(320, 640, INSETS)]) {
+      const jar = floodedJar();
+      const sc = scene(jar, layout);
+      const targets = animalTargets(sc);
+      expect(targets).toHaveLength(32);
+      for (const a of targets) {
+        // The square that offers a near miss: at least 44 × 44 px, centred where the animal is drawn, round all of its tap area.
+        expect(a.nearby.w).toBeGreaterThanOrEqual(NEARBY_SQUARE_PX);
+        expect(a.nearby.h).toBeGreaterThanOrEqual(NEARBY_SQUARE_PX);
+        expect(a.nearby.x + a.nearby.w / 2).toBeCloseTo(a.mark.x, 9);
+        expect(a.nearby.y + a.nearby.h / 2).toBeCloseTo(a.mark.y, 9);
+        // The same reach in CSS px at every size: only the body scales with the jar.
+        if (a.area.kind === 'rect') {
+          expect(a.target.entry).toBe('pillbug');
+          expect(a.area.rect.w / 2 - a.mark.halfW).toBeCloseTo(PILL_BUG_REACH_PX, 9);
+          expect(a.area.rect.h / 2 - a.mark.halfH).toBeCloseTo(PILL_BUG_REACH_PX, 9);
+          expect(a.area.rect.x + a.area.rect.w / 2).toBeCloseTo(a.mark.x, 9);
+          expect(a.area.rect.y + a.area.rect.h / 2).toBeCloseTo(a.mark.y, 9);
+          expect(a.nearby.w).toBeGreaterThanOrEqual(a.area.rect.w);
+          expect(a.nearby.h).toBeGreaterThanOrEqual(a.area.rect.h);
+        } else {
+          expect(a.target.entry).toBe('springtail');
+          expect(a.area.r - Math.max(a.mark.halfW, a.mark.halfH)).toBeCloseTo(SPRINGTAIL_REACH_PX, 9);
+          expect([a.area.x, a.area.y]).toEqual([a.mark.x, a.mark.y]);
+          expect(a.nearby.w).toBeGreaterThanOrEqual(2 * a.area.r);
+        }
+      }
+      for (const iso of jar.world.isopods) {
+        const drawn = isopodMark(layout, iso);
+        const mine = targets.find((a) => targetKey(a.target) === targetKey(pillBug(iso.id)))!;
+        expect(mine.mark).toEqual(drawn);
+        // A tap on the drawn body opens this pill bug's card.
+        expect(hitTest(sc, drawn.x, drawn.y).targets[0]).toEqual(pillBug(iso.id));
+      }
+      for (const st of jar.world.springtails) {
+        const drawn = springtailMark(layout, sc.habitat, st, jar.world.ripples, 0);
+        expect(hitTest(sc, drawn.x, drawn.y).targets[0]).toEqual(springtail(st.id));
+      }
+    }
+  });
+
+  /** One springtail and nothing else alive, sitting in the moss in the middle of the jar. */
+  function springtailInMoss(layout: JarLayout): { sc: GuideScene; id: number; x: number; y: number; r: number } {
+    const jar = freshJar();
+    jar.world = createFauna(0, 1, habitatFor(jar.state));
+    const sc = scene(jar, layout);
+    const st = jar.world.springtails[0]!;
+    st.zone = 'surface';
+    st.x = 4.75;
+    st.y = sc.habitat.mossBase + 0.15;
+    const mark = springtailMark(layout, sc.habitat, st, [], 0);
+    return { sc, id: st.id, x: mark.x, y: mark.y, r: Math.max(mark.halfW, mark.halfH) };
+  }
+
+  it('opens a springtail on its body and up to 2 px from its edge, and the moss from 3 px, with the springtail under "Also here"', () => {
+    for (const layout of [PHONE, DESKTOP]) {
+      const { sc, id, x, y, r } = springtailInMoss(layout);
+      const first = (dx: number, dy: number): GuideTarget | undefined => hitTest(sc, x + dx, y + dy).targets[0];
+      const out = r + SPRINGTAIL_REACH_PX - 1e-9; // 2 px from the edge, less a hair of floating-point rounding
+      expect(first(0, 0)).toEqual(springtail(id)); // on the body
+      expect(first(r, 0)).toEqual(springtail(id)); // its edge
+      expect(first(out, 0)).toEqual(springtail(id));
+      expect(first(-out, 0)).toEqual(springtail(id));
+      expect(first(0, out)).toEqual(springtail(id));
+      expect(first(0, -out)).toEqual(springtail(id));
+      expect(first(out * Math.SQRT1_2, -out * Math.SQRT1_2)).toEqual(springtail(id));
+      const offered = (dx: number, dy: number): void => {
+        const hit = hitTest(sc, x + dx, y + dy).targets;
+        expect(hit[0]?.entry, `${dx},${dy}`).not.toBe('springtail');
+        expect(alsoHere(hit, hit[0]!), `${dx},${dy}`).toContainEqual(springtail(id));
+      };
+      offered(out, -out); // a disc, not a square: the corner of the square round it misses
+      for (const dx of [r + 3, -(r + 3), r + 9, r + 15]) {
+        const hit = hitTest(sc, x + dx, y).targets;
+        expect(hit[0], `${dx} px`).toEqual(place('moss'));
+        expect(alsoHere(hit, hit[0]!)[0], `${dx} px`).toEqual(springtail(id));
+        expect(alsoHere(hit, hit[0]!).length).toBeLessThanOrEqual(MAX_ALSO);
+      }
+      // The corner of the 44 px square it had until 4b.1: no longer the springtail's, but it is still offered.
+      offered(21, -21);
+      // Out of its square, it is not offered at all.
+      expect(hitTest(sc, x + 23, y).targets).not.toContainEqual(springtail(id));
+      expect(hitTest(sc, x + 30, y).targets).not.toContainEqual(springtail(id));
+    }
+  });
+
+  it('opens a pill bug, living or drowned, within 8 px of its body, and offers it under "Also here" out to its 44 × 44 px square', () => {
+    const jar = freshJar();
+    jar.world = createFauna(2, 0, habitatFor(jar.state)); // two pill bugs, no springtails
     const sc = scene(jar);
-    const targets = animalTargets(sc);
-    expect(targets).toHaveLength(32);
-    for (const a of targets) {
-      expect(a.box.w).toBeGreaterThanOrEqual(MIN_TARGET_PX);
-      expect(a.box.h).toBeGreaterThanOrEqual(MIN_TARGET_PX);
-      expect(a.box.x + a.box.w / 2).toBeCloseTo(a.mark.x, 9);
-      expect(a.box.y + a.box.h / 2).toBeCloseTo(a.mark.y, 9);
-    }
-    for (const iso of jar.world.isopods) {
-      const drawn = isopodMark(PHONE, iso);
-      const mine = targets.find((a) => a.target.entry === 'pillbug' && 'id' in a.target && a.target.id === iso.id)!;
-      expect(mine.mark).toEqual(drawn);
-      // A tap on the drawn body opens this pill bug's card.
-      expect(hitTest(sc, drawn.x, drawn.y).targets[0]).toEqual(pillBug(iso.id));
-    }
-    for (const st of jar.world.springtails) {
-      const drawn = springtailMark(PHONE, sc.habitat, st, jar.world.ripples, 0);
-      expect(hitTest(sc, drawn.x, drawn.y).targets[0]?.entry).toMatch(/pillbug|springtail/);
+    const [living, drowned] = jar.world.isopods;
+    living!.x = 2.2;
+    drowned!.x = 7.3;
+    drowned!.mode = 'drowned';
+    for (const iso of [living!, drowned!]) {
+      const mine = animalTargets(sc).find((a) => targetKey(a.target) === targetKey(pillBug(iso.id)))!;
+      expect(mine.drowned).toBe(iso.mode === 'drowned');
+      const { x, y, halfW, halfH } = mine.mark;
+      const w = halfW + PILL_BUG_REACH_PX - 1e-9; // 8 px beyond its body, less a hair of floating-point rounding
+      const h = halfH + PILL_BUG_REACH_PX - 1e-9;
+      for (const [dx, dy] of [[0, 0], [halfW, 0], [-halfW, -halfH], [w, 0], [-w, 0], [0, h], [0, -h], [w, h], [-w, -h], [w, -h], [-w, h]] as const) {
+        expect(hitTest(sc, x + dx, y + dy).targets[0], `${iso.mode} ${dx},${dy}`).toEqual(pillBug(iso.id));
+      }
+      // At 390 px its tap area (about 42 × 24 px) fits inside the 44 px square, and between the two it is offered.
+      const sqW = mine.nearby.w / 2;
+      const sqH = mine.nearby.h / 2;
+      expect(sqW).toBeCloseTo(NEARBY_SQUARE_PX / 2, 9);
+      expect(sqH).toBeCloseTo(NEARBY_SQUARE_PX / 2, 9);
+      expect(w).toBeLessThan(sqW);
+      expect(h).toBeLessThan(sqH);
+      const midW = (w + sqW) / 2;
+      const midH = (h + sqH) / 2;
+      for (const [dx, dy] of [[midW, 0], [-midW, 0], [0, midH], [0, -midH], [0, -(sqH - 0.5)], [midW, -(sqH - 0.5)]] as const) {
+        const hit = hitTest(sc, x + dx, y + dy).targets;
+        expect(hit[0]?.entry, `${iso.mode} ${dx},${dy}`).not.toBe('pillbug');
+        expect(alsoHere(hit, hit[0]!)[0], `${iso.mode} ${dx},${dy}`).toEqual(pillBug(iso.id));
+      }
+      // Out of its square, it is not offered at all.
+      for (const [dx, dy] of [[sqW + 1, 0], [-(sqW + 1), 0], [0, sqH + 1], [0, -(sqH + 1)]] as const) {
+        expect(hitTest(sc, x + dx, y + dy).targets, `${iso.mode} ${dx},${dy}`).not.toContainEqual(pillBug(iso.id));
+      }
     }
   });
 
@@ -410,9 +541,13 @@ describe('what a tap lands on', () => {
     const body = isopodMark(PHONE, bug);
     const st = jar.world.springtails[0]!;
     st.zone = 'surface';
-    st.x = (body.x - PHONE.innerLeft + 10) / PHONE.scale;
+    st.x = (body.x - PHONE.innerLeft + 4) / PHONE.scale; // 4 px from the drowned bug's centre
     st.y = (PHONE.surfaceY - body.y) / PHONE.scale;
-    const targets = hitTest(sc, body.x, body.y).targets;
+    // 1 px from the drowned bug and 3 px from the springtail: a tap that opens both.
+    const tap = { x: body.x + 1, y: body.y };
+    const opened = animalTargets(sc).filter((a) => opens(a, tap.x, tap.y)).map((a) => a.target);
+    expect(opened).toEqual(expect.arrayContaining([springtail(st.id), pillBug(bug.id)]));
+    const targets = hitTest(sc, tap.x, tap.y).targets;
     expect(targets[0]).toEqual(springtail(st.id));
     expect(targets[1]).toEqual(pillBug(bug.id));
   });

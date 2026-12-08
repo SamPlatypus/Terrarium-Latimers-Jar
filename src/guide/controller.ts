@@ -90,6 +90,12 @@ export function panToClear(input: PanInput): Pan {
   return { dx: Math.round(Math.min(dx, card.x + card.w - view.x)), dy: 0 };
 }
 
+/** A card's "Also here" buttons: the rest of what was under the tap, in order, at most MAX_ALSO. Pure. */
+export function alsoHere(nearby: readonly GuideTarget[], current: GuideTarget): GuideTarget[] {
+  const key = targetKey(current);
+  return nearby.filter((other) => targetKey(other) !== key).slice(0, MAX_ALSO);
+}
+
 /** The Guide index: each pill bug, the springtails, then every part of the jar. */
 export function indexItems(world: FaunaWorld): Choice[] {
   const items: Choice[] = [];
@@ -227,10 +233,7 @@ export function createGuide(host: GuideHost): GuideController {
         what: GUIDE_ENTRIES[target.entry].what,
         now: live.text,
         model: modelNote(target, snap.world).sentences,
-        also: nearby
-          .filter((other) => targetKey(other) !== key)
-          .slice(0, MAX_ALSO)
-          .map((other) => ({ target: other, label: choiceLabel(other, snap.world) })),
+        also: alsoHere(nearby, target).map((other) => ({ target: other, label: choiceLabel(other, snap.world) })),
       },
       true,
     );

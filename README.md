@@ -40,6 +40,9 @@ biomass.
   The guide text is **pending review**. Every factual claim in it is listed,
   with a confidence level, in
   [docs/FIELD_GUIDE_FACTS.md](docs/FIELD_GUIDE_FACTS.md).
+- **Phase 4b.1** makes the moss easy to reach in the guide. An animal now
+  opens only on its drawn body or just beside it, and one a tap just misses is
+  offered under **Also here**.
 
 | Desktop: loupe and telemetry drawer | Phone, dark theme: loupe on a pill bug |
 | --- | --- |
@@ -54,9 +57,9 @@ biomass.
 ```bash
 npm install          # dev tooling only: TypeScript, Vite, Vitest, Playwright
 npm run dev          # local dev server with hot reload
-npm test             # 291 unit tests, including the conservation proofs
+npm test             # 293 unit tests, including the conservation proofs
 npm run build        # type-check, then build dist/
-npm run test:e2e     # build, then 76 browser checks on phone and desktop
+npm run test:e2e     # build, then 80 browser checks on phone and desktop
 npm run check        # type-check + unit tests + build
 ```
 
@@ -78,7 +81,7 @@ with all script and styles inlined and no fonts, CDNs or network calls. It works
 | Speed (10 min/s to 1 mo/s) | Menu in the pill | |
 | Telemetry drawer | **Telemetry** button; tap the jar outside the drawer to close it | <kbd>T</kbd>; <kbd>Esc</kbd> closes |
 | Loupe | **Loupe** button, then drag anywhere to inspect. Grab the lens to slide it; its **×** badge closes it | <kbd>L</kbd>; arrow keys move it while the jar has focus |
-| Field guide | **Guide** button, then tap anything in the jar to open its card; **Also here** chips open what else is under your finger. The card's **×**, a tap outside the jar or **Guide** again closes it (see [Field guide](#field-guide)) | <kbd>G</kbd>; the **Guide index** follows the top buttons in the Tab order; <kbd>Esc</kbd> closes the card, then the guide |
+| Field guide | **Guide** button, then tap anything in the jar to open its card; **Also here** chips open what else is under or just beside your finger. The card's **×**, a tap outside the jar or **Guide** again closes it (see [Field guide](#field-guide)) | <kbd>G</kbd>; the **Guide index** follows the top buttons in the Tab order; <kbd>Esc</kbd> closes the card, then the guide |
 | Roll a pill bug up | Tap it (with the loupe and the guide off) | |
 | Scatter springtails | Tap near them (with the loupe and the guide off), on land or on the water | |
 | Pour or syphon 50 mL | **Pour 50 mL** and **Syphon 50 mL** in the drawer under **Water** | |
@@ -492,7 +495,7 @@ is at least 44 × 44 px.
 {
   "format": "latimers-jar",
   "schemaVersion": 1,
-  "appVersion": "0.5.0",
+  "appVersion": "0.5.1",
   "createdAt": "2026-12-06T10:42:00.000Z",
   "name": "Kitchen jar",
   "state": {
@@ -658,9 +661,16 @@ pokes the animals. The jar keeps running behind the card.
 - the soil and the drainage layers;
 - dew on the glass, the air and the cork.
 
-Every tap inside the jar opens something, with the air as the fallback. Each
-animal answers to a square of at least 44 × 44 px, centred on where it is drawn.
-When several things are under the finger, the card goes to the first of these:
+Every tap inside the jar opens something, with the air as the fallback. An
+animal opens only on its drawn body or just beside it:
+
+- a pill bug, living or drowned, within 8 px of its body (about 42 × 24 px on
+  a 390 px phone);
+- a springtail within 2 px of its body (about 10 px across).
+
+These are CSS pixels, so the reach is the same on every screen; only the
+bodies grow with the jar. When several things are under the finger, the card
+goes to the first of these:
 
 1. a living animal (the nearest centre wins);
 2. a drowned one;
@@ -672,9 +682,15 @@ When several things are under the finger, the card goes to the first of these:
 8. the soil or drainage layers;
 9. the air.
 
-The others show as **Also here** chips. Thirty springtails live in and under
-the moss, so a tap on the moss usually opens the nearest springtail, with the
-moss one chip away.
+The others show as **Also here** chips. A tap that just misses an animal,
+inside the 44 × 44 px square centred on it, opens what is there instead. The
+animal is then offered as the first chip, or the first two, in the order
+above, when a pill bug and a springtail are both that close.
+
+Thirty springtails and two pill bugs live in and under the moss. Even so, most
+of the moss opens **Moss**. In the default jar that is 50.9 % of its drawn area
+on a 390 px phone and 52.4 % on a 1440 px desktop, counting the moss under the
+animals too. The share is lower on the narrowest phones (42.3 % at 320 px).
 
 **Each card** has three parts:
 
@@ -718,7 +734,7 @@ autosave, a slot or an exported file.
 
 ## Verification
 
-`npm test` runs fifteen suites (291 tests):
+`npm test` runs fifteen suites (293 tests):
 
 - **`conservation.test.ts`**
   - Every reaction balances C, H, O and mass, and is equimolar in CO₂/O₂.
@@ -824,7 +840,10 @@ autosave, a slot or an exported file.
   - Taps:
     - every point in the jar hits something, and the priority order holds;
     - between animals the nearest wins, and a living one beats a drowned one;
-    - every animal's target is at least 44 × 44 px and centred on it.
+    - a pill bug, living or drowned, opens within 8 px of its body and a
+      springtail within 2 px, the same at every screen size;
+    - a tap just past that but inside the animal's 44 × 44 px square opens
+      what is there, such as the moss, and offers the animal under Also here.
   - A card follows its pill bug by id through drowning. It speaks only on a
     change of state, at most every 10 s.
   - The loupe and the guide take turns, and the jar slides clear of a card.
@@ -867,8 +886,12 @@ autosave, a slot or an exported file.
   - the Guide button beside the loupe, touch-sized. The two take turns in the
     same frame, shown by a tick as well as a colour.
   - Guide taps on a pill bug, a springtail, moss and standing water open the
-    right cards without curling or scattering anything. A tap mid-moss reaches
-    the moss through its chip.
+    right cards without curling or scattering anything.
+  - At least half of the moss in the default jar opens Moss; the test prints
+    the share for each size.
+  - A tap just off a springtail opens the moss, and one just above a pill bug
+    opens a part of the jar. Each offers the animal as a chip that opens its
+    card.
   - A tap in the headspace opens Air, and only a tap outside the jar closes it.
   - "Right now" refreshes at most once a second while the jar runs on, and
     nothing is announced when only the numbers change.

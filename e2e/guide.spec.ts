@@ -87,9 +87,9 @@ const loneSpringtail = (page: Page): Promise<{ key: string; at: Point }> =>
 
 /**
  * The whole page pixel inside the jar where a guide tap lands first on
- * something whose key starts with `first` (and, if given, also touches
- * `also`), with the most room to spare either way. Whole pixels, because a
- * touch reports its position only to float32 precision.
+ * something whose key starts with `first` (and, if given, also lists something
+ * whose key starts with `also`), with the most room to spare either way. Whole
+ * pixels, because a touch reports its position only to float32 precision.
  */
 const pointOn = (page: Page, first: string, also?: string): Promise<Point | null> =>
   page.evaluate(
@@ -99,7 +99,7 @@ const pointOn = (page: Page, first: string, also?: string): Promise<Point | null
       const box = document.getElementById('jar')!.getBoundingClientRect();
       const fits = (x: number, y: number): boolean => {
         const hit = debug.guideHit(x - box.left, y - box.top);
-        return hit[0]?.startsWith(want!) === true && (!under || hit.includes(under));
+        return hit[0]?.startsWith(want!) === true && (!under || hit.some((key) => key.startsWith(under)));
       };
       let best = { x: 0, y: 0, room: -1 };
       for (let y = Math.ceil(box.top + L.innerTop); y < box.top + L.height; y++) {
@@ -118,6 +118,28 @@ const pointOn = (page: Page, first: string, also?: string): Promise<Point | null
     },
     [first, also ?? ''],
   );
+
+/**
+ * A whole page pixel straight above an animal where a tap opens a part of the
+ * jar, not an animal, and still offers this one under "Also here": the middle
+ * of that stretch.
+ */
+const justAbove = (page: Page, key: string): Promise<Point | null> =>
+  page.evaluate((want) => {
+    const debug = (window as unknown as { __latimer: Debug }).__latimer;
+    const box = document.getElementById('jar')!.getBoundingClientRect();
+    const mark = debug.guideMarks().find((m) => m.key === want)!;
+    const x = Math.round(box.left + mark.x);
+    const run: number[] = [];
+    for (let y = Math.round(box.top + mark.y); y > box.top + mark.y - 40; y--) {
+      const hit = debug.guideHit(x - box.left, y - box.top);
+      if (hit[0] !== undefined && !hit[0].includes(':') && hit.includes(want)) run.push(y);
+    }
+    return run.length > 0 ? { x, y: run[Math.floor(run.length / 2)]! } : null;
+  }, key);
+
+/** An "Also here" button by its whole label (so "Springtail 1" is not "Springtail 12"). */
+const chip = (page: Page, label: string) => page.locator('.guide-chip').filter({ hasText: new RegExp(`^${label}$`) });
 
 /** The middle of the headspace, in page px. */
 const headspace = (page: Page): Promise<Point> =>
@@ -254,6 +276,60 @@ test.describe('field guide', () => {
     expect(after.isopods.map((i) => i.mode)).not.toContain('curled');
   });
 
+  test('at least half of the moss opens Moss, not an animal living in it', async ({ page }) => {
+    await open(page, 'paused&guide');
+    // Every whole canvas pixel the moss is drawn on (under the animals too), and those where a tap opens Moss itself.
+    const { moss, first } = await page.evaluate(() => {
+      const debug = (window as unknown as { __latimer: Debug }).__latimer;
+      const L = debug.renderer.layout;
+      let moss = 0;
+      let first = 0;
+      for (let y = Math.floor(L.innerTop); y < L.height; y++) {
+        for (let x = Math.floor(L.innerLeft); x < 2 * L.centerX - L.innerLeft; x++) {
+          const hit = debug.guideHit(x + 0.5, y + 0.5);
+          if (!hit.includes('moss')) continue;
+          moss++;
+          if (hit[0] === 'moss') first++;
+        }
+      }
+      return { moss, first };
+    });
+    const share = (100 * first) / moss;
+    const note = `${share.toFixed(1)} % of the moss (${first} of ${moss} px) opens Moss`;
+    test.info().annotations.push({ type: 'moss share', description: note });
+    console.log(`${test.info().project.name}: ${note}`);
+    expect(moss).toBeGreaterThan(2000);
+    expect(share).toBeGreaterThanOrEqual(50);
+  });
+
+  test('a tap just off an animal opens what is there, with the animal one chip away', async ({ page }) => {
+    await open(page, 'paused&guide');
+    // Beside a springtail in the moss: the moss opens, and the springtail is offered.
+    const nearSpringtail = await pointOn(page, 'moss', 'springtail:');
+    expect(nearSpringtail, 'some of the moss should be just off a springtail').not.toBeNull();
+    const springtailKey = (await hitAt(page, nearSpringtail!)).find((key) => key.startsWith('springtail:'))!;
+    const springtailName = `Springtail ${Number(springtailKey.split(':')[1]) + 1}`;
+    await tap(page, nearSpringtail!);
+    await expect(page.locator('#guide-title')).toHaveText('Moss');
+    await expect(chip(page, springtailName)).toBeVisible();
+    expect((await chip(page, springtailName).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await chip(page, springtailName).click();
+    await expect(page.locator('#guide-title')).toHaveText(springtailName);
+    expect((await guideState(page)).open).toBe(springtailKey);
+
+    // Just above a pill bug, past the 8 px round its body but inside the 44 px square: the same.
+    await open(page, 'paused&guide');
+    const nearBug = await justAbove(page, 'pillbug:0');
+    expect(nearBug, 'a tap just above the pill bug should still offer it').not.toBeNull();
+    const under = await hitAt(page, nearBug!);
+    await tap(page, nearBug!);
+    await expect(page.locator('#guide-card')).toBeVisible();
+    expect((await guideState(page)).open).toBe(under[0]);
+    await chip(page, 'Pill bug 1').click();
+    await expect(page.locator('#guide-title')).toHaveText('Pill bug 1');
+    expect((await guideState(page)).open).toBe('pillbug:0');
+  });
+
   test('moss and standing water open their own cards', async ({ page }) => {
     await open(page, 'paused&guide');
     const moss = await pointOn(page, 'moss');
@@ -261,18 +337,6 @@ test.describe('field guide', () => {
     await tap(page, moss!);
     await expect(page.locator('#guide-title')).toHaveText('Moss');
     await expect(page.locator('#guide-what')).toContainText('spores');
-
-    // Most of the moss is within reach of a springtail living in it, and the animal comes first;
-    // the moss is then one chip away.
-    await page.locator('#guide-close').click();
-    const crowded = await pointOn(page, 'springtail:', 'moss');
-    await tap(page, crowded!);
-    await expect(page.locator('#guide-title')).toHaveText(/^Springtail \d+$/);
-    const chip = page.locator('.guide-chip', { hasText: 'Moss' });
-    await expect(chip).toBeVisible();
-    expect((await chip.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-    await chip.click();
-    await expect(page.locator('#guide-title')).toHaveText('Moss');
     expect((await guideState(page)).open).toBe('moss');
 
     await open(page, 'paused&guide&pour=260');
