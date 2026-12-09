@@ -10,6 +10,7 @@ import { createFauna, drownedCount, settleFauna, updateFauna } from '../src/rend
 import { habitatFor } from '../src/render/habitat';
 import { captureJar, serializeJar, type LiveJar } from '../src/save/jarFile';
 import { LIGHT_LEVELS, type LightLevelName } from '../src/simulation/constants';
+import { jarType } from '../src/simulation/jarTypes';
 import {
   accumulateFluxes,
   addedWaterMl,
@@ -38,13 +39,14 @@ export interface Running {
   world: LiveJar['world'];
 }
 
-/** A freshly sealed jar, as the app starts or resets one. */
+/** A fresh jar, as the app starts or resets one: placed and corked as its type starts (the moss jar: sealed, by a window). */
 export function freshJar(overrides: Partial<TerrariumState> = {}): Running {
   const state = createInitialState(overrides);
+  const { start } = jarType(state.jarType);
   return {
     state,
-    placement: 'window',
-    sealed: true,
+    placement: start.light,
+    sealed: start.sealed,
     reference: massLedger(state),
     boundary: zeroFluxes(),
     pouredMl: 0,

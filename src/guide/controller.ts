@@ -11,14 +11,15 @@
 import { highlightBounds, type Highlight, type Rect } from '../render/jarCanvas';
 import type { FaunaWorld } from '../render/fauna';
 import { CategoryAnnouncer } from './announcer';
+import type { JarTypeId } from '../simulation/jarTypes';
 import {
-  GUIDE_ENTRIES,
-  GUIDE_ORDER,
+  GUIDE_ORDERS,
   cardTitle,
   indexLabel,
   liveText,
   modelNote,
   targetKey,
+  whatItIs,
   type GuideSnapshot,
   type GuideTarget,
 } from './entries';
@@ -96,11 +97,11 @@ export function alsoHere(nearby: readonly GuideTarget[], current: GuideTarget): 
   return nearby.filter((other) => targetKey(other) !== key).slice(0, MAX_ALSO);
 }
 
-/** The Guide index: each pill bug, the springtails, then every part of the jar. */
-export function indexItems(world: FaunaWorld): Choice[] {
+/** The Guide index for a kind of jar: each pill bug or woodlouse, the springtails, then every part of the jar. */
+export function indexItems(world: FaunaWorld, jar: JarTypeId = 'classic'): Choice[] {
   const items: Choice[] = [];
-  for (const entry of GUIDE_ORDER) {
-    if (entry === 'pillbug') {
+  for (const entry of GUIDE_ORDERS[jar]) {
+    if (entry === 'pillbug' || entry === 'woodlouse') {
       for (const iso of world.isopods) {
         const target: GuideTarget = { entry, id: iso.id };
         items.push({ target, label: indexLabel(target, world) });
@@ -112,7 +113,8 @@ export function indexItems(world: FaunaWorld): Choice[] {
         items.push({ target, label: indexLabel(target, world) });
       }
     } else {
-      items.push({ target: { entry }, label: indexLabel({ entry }, world) });
+      const target: GuideTarget = { entry };
+      items.push({ target, label: indexLabel(target, world) });
     }
   }
   return items;
@@ -185,7 +187,8 @@ export function createGuide(host: GuideHost): GuideController {
   });
 
   function refreshIndex(): void {
-    panel.setIndex(indexItems(host.snapshot().world));
+    const snap = host.snapshot();
+    panel.setIndex(indexItems(snap.world, snap.state.jarType));
   }
 
   function setPan(next: Pan, animate: boolean): void {
@@ -230,7 +233,7 @@ export function createGuide(host: GuideHost): GuideController {
     panel.show(
       {
         title: cardTitle(target),
-        what: GUIDE_ENTRIES[target.entry].what,
+        what: whatItIs(target.entry, snap.state.jarType),
         now: live.text,
         model: modelNote(target, snap.world).sentences,
         also: alsoHere(nearby, target).map((other) => ({ target: other, label: choiceLabel(other, snap.world) })),

@@ -52,6 +52,8 @@ export const WATER_DENSITY_G_PER_ML = 0.9982;
 
 export const UMOL_H2O_PER_ML = (WATER_DENSITY_G_PER_ML / MOLAR_MASS_H2O) * 1e6; // ≈ 55 409 µmol/mL
 export const UMOL_CH2O_PER_GRAM = 1e6 / MOLAR_MASS_CH2O; // ≈ 33 304 µmol/g
+/** Water held in a plant's tissue is weighed, not measured by volume. */
+export const UMOL_H2O_PER_GRAM = 1e6 / MOLAR_MASS_H2O; // ≈ 55 509 µmol/g
 
 // ─── Jar geometry ────────────────────────────────────────────────────────────
 
@@ -337,3 +339,128 @@ export function ventRatePerMinute(diffusivityM2PerS: number, headspaceMl: number
 export const VENT_RATE_CO2_PER_MIN = ventRatePerMinute(DIFFUSIVITY_CO2_M2_S); // τ ≈ 49 min
 export const VENT_RATE_O2_PER_MIN = ventRatePerMinute(DIFFUSIVITY_O2_M2_S); // τ ≈ 39 min
 export const VENT_RATE_H2O_PER_MIN = ventRatePerMinute(DIFFUSIVITY_H2O_M2_S); // τ ≈ 31 min
+
+// ─── Desert jar (Phase 5a) ───────────────────────────────────────────────────
+//
+// PROVISIONAL. Every rate and threshold below is a modelling assumption chosen
+// to give a plausible desert jar. None is taken from a source yet, and each is
+// listed under "Desert jar assumptions" in the README. The jar itself is the
+// same 2 L jar as the moss jar, with the same 500 mL of substrate.
+
+/** PROVISIONAL. Strata, floor up (cm): a thin mineral soil under sand, under a gravel top-dressing. */
+export const DESERT_MINERAL_SOIL_CM = 1.2;
+export const DESERT_SAND_CM = 4.6;
+export const DESERT_GRAVEL_CM = SUBSTRATE_DEPTH_CM - DESERT_MINERAL_SOIL_CM - DESERT_SAND_CM; // ≈ 1.25 cm
+/** PROVISIONAL. Pore space of each stratum (volume fraction). */
+export const DESERT_MINERAL_SOIL_POROSITY = 0.45;
+export const DESERT_SAND_POROSITY = 0.38;
+export const DESERT_GRAVEL_POROSITY = 0.4;
+/** PROVISIONAL. Water each stratum holds against gravity (volume fraction): far less than the moss jar's peat. */
+export const DESERT_MINERAL_SOIL_FIELD_CAPACITY = 0.22;
+export const DESERT_SAND_FIELD_CAPACITY = 0.07;
+export const DESERT_GRAVEL_FIELD_CAPACITY = 0.03;
+/** PROVISIONAL. Water in the substrate when the jar is set up (mm over the bore; field capacity is ≈ 6.2 mm). */
+export const DESERT_BASELINE_SOIL_WATER_MM = 4;
+/**
+ * PROVISIONAL. Moist sand holds its water loosely, so the air over it would
+ * saturate: its water activity is 1 − exp(−W / 0.5 mm) (1 mm for moss)…
+ */
+export const DESERT_SURFACE_DRYING_SCALE_MM = 0.5;
+/**
+ * PROVISIONAL. …but sand dries at the surface first, and the dry crust slows
+ * evaporation from the moist sand beneath it to this share of the moss
+ * carpet's exchange with the air. Open, the jar stays well below saturation;
+ * sealed, the air climbs towards it.
+ */
+export const DESERT_SURFACE_VAPOR_CONDUCTANCE = 0.04;
+/** PROVISIONAL. Pouring stops once water stands this deep over the sand (mm), as in the moss jar. */
+export const DESERT_MAX_STANDING_WATER_MM = 60;
+
+/** PROVISIONAL. The jar starts open, with room air and no dew. */
+export const DESERT_BASELINE_CO2_PPM = 420;
+export const DESERT_BASELINE_O2_PPM = 209_500;
+export const DESERT_BASELINE_RELATIVE_HUMIDITY = 50;
+export const DESERT_BASELINE_CONDENSATE_ML = 0;
+/** PROVISIONAL. A few dry leaves on the sand (g dry). */
+export const DESERT_BASELINE_DETRITUS_G = 0.3;
+/** PROVISIONAL. Decomposers work from this much substrate water… */
+export const DESERT_DECOMPOSITION_DRY_LIMIT_MM = 0.5;
+/** …and freely above it. The rate itself is the moss jar's. */
+export const DESERT_DECOMPOSITION_MOIST_OPTIMUM_MM = 4;
+/** PROVISIONAL. Above this relative humidity (%) the jar is too humid for a desert jar. */
+export const DESERT_TOO_HUMID_RH = 90;
+/** PROVISIONAL. Below this much substrate water (mm) the surface counts as dry, and the woodlouse stays in its burrow. */
+export const DESERT_SURFACE_DRY_MM = 1.5;
+
+// The succulent: one small rosette (an Echeveria- or Haworthia-like plant) with CAM photosynthesis.
+
+/** PROVISIONAL. Dry matter of the rosette when the jar is set up (g, as CH₂O). */
+export const SUCCULENT_BASELINE_DRY_G = 0.9;
+/** PROVISIONAL. Water the leaves hold when full, per gram of dry matter (g): 12 g fresh at 0.9 g dry. */
+export const SUCCULENT_WATER_CAPACITY_G_PER_G_DRY = 11.1 / 0.9;
+/** PROVISIONAL. Acid the leaves can store overnight, as µmol of CO₂ per gram dry. */
+export const SUCCULENT_ACID_CAPACITY_UMOL_PER_G_DRY = 300;
+/** PROVISIONAL. Share of the acid store already full at 07:00 on day 1. */
+export const SUCCULENT_BASELINE_ACID_FRACTION = 0.6;
+/**
+ * PROVISIONAL. Self-shading of the rosette, as for the moss carpet: its
+ * effective photosynthetic mass is K·(1 − e^(−B/K)), so it grows towards a
+ * steady size instead of without limit.
+ */
+export const SUCCULENT_SIZE_SATURATION_G_DRY = 1.0;
+/** PROVISIONAL. Dark CO₂ uptake into acid at saturating CO₂, 20 °C (µmol CO₂ g⁻¹ dry h⁻¹). */
+export const SUCCULENT_NIGHT_UPTAKE_MAX = 30;
+/** PROVISIONAL. Night uptake is gated off once the light passes this (µmol m⁻² s⁻¹). */
+export const SUCCULENT_NIGHT_LIGHT_LIMIT_PPFD = 10;
+/** PROVISIONAL. Night uptake's CO₂ response: nothing below Γ, half-saturated this far above it (ppm). */
+export const SUCCULENT_NIGHT_CO2_COMPENSATION_PPM = 5;
+export const SUCCULENT_NIGHT_CO2_HALF_SATURATION_PPM = 200;
+/** PROVISIONAL. Daytime release of stored acid to the sugar-making cycle at full light (µmol CO₂ g⁻¹ dry h⁻¹). */
+export const SUCCULENT_DAY_FIXATION_MAX = 60;
+/** PROVISIONAL. Release halves when this share of the acid store is left. */
+export const SUCCULENT_ACID_HALF_SATURATION_FRACTION = 0.1;
+/** PROVISIONAL. The little CO₂ taken straight from the air by day (µmol g⁻¹ dry h⁻¹), mostly late, once the acid is spent. */
+export const SUCCULENT_DAY_UPTAKE_MAX = 0.5;
+/** PROVISIONAL. Maintenance respiration at 20 °C (µmol CO₂ g⁻¹ dry h⁻¹), lower than the moss's 2.5. */
+export const SUCCULENT_RESPIRATION = 1;
+/** PROVISIONAL. Leaves are shed into litter about once every two years… */
+export const SUCCULENT_TURNOVER_DAYS = 730;
+/** …up to 3× faster when the stored water is nearly gone. */
+export const SUCCULENT_DROUGHT_SENESCENCE_FACTOR = 2;
+/** PROVISIONAL. A parched rosette goes dormant, respiring at this share of its rate. */
+export const SUCCULENT_DORMANT_RESPIRATION_FRACTION = 0.1;
+/** PROVISIONAL. The rosette is fully active above this share of its water store and stops below the next. */
+export const SUCCULENT_HYDRATION_FULL_FRACTION = 0.6;
+export const SUCCULENT_HYDRATION_EMPTY_FRACTION = 0.2;
+/** PROVISIONAL. Roots refill this share of the store's shortfall per day when the substrate is moist… */
+export const SUCCULENT_ROOT_REFILL_PER_DAY = 0.7;
+/** …ramping up between these amounts of substrate water (mm). */
+export const SUCCULENT_ROOT_DRY_MM = 0.5;
+export const SUCCULENT_ROOT_MOIST_MM = 3;
+/** PROVISIONAL. Water lost from the leaves per day in perfectly dry air, as a share of the store. */
+export const SUCCULENT_TRANSPIRATION_PER_DAY = 0.015;
+/** The rosette's height and width at its baseline size, and where it stands (cm from the inner left wall): layout only. */
+export const SUCCULENT_HEIGHT_CM = 2.4;
+export const SUCCULENT_WIDTH_CM = 3.8;
+export const SUCCULENT_X_CM = 2.35;
+
+// The woodlouse: one Armadillo officinalis.
+
+/** One woodlouse, and no springtails. */
+export const DESERT_ISOPOD_COUNT = 1;
+export const DESERT_SPRINGTAIL_COUNT = 0;
+/** PROVISIONAL. Taken as the pill bug's own routine respiration (µmol O₂ h⁻¹). */
+export const DESERT_ISOPOD_RESPIRATION_UMOL_PER_HOUR = 0.2;
+/**
+ * The flat stone on the gravel, and the scrape under its left edge where the
+ * woodlouse shelters: the scrape opens at BURROW_X0_CM, slopes down over
+ * BURROW_RAMP_CM and runs on under the stone (cm). Layout only; the stone's
+ * own volume is left out of the air space.
+ */
+export const STONE_X0_CM = 5.2;
+export const STONE_X1_CM = 8.7;
+export const STONE_THICKNESS_CM = 0.75;
+export const BURROW_X0_CM = 4.3;
+export const BURROW_X1_CM = 6.95;
+export const BURROW_DEPTH_CM = 0.55;
+export const BURROW_RAMP_CM = 0.7;

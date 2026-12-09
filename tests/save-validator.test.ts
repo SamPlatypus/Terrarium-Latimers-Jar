@@ -22,7 +22,7 @@ import {
   sanitizeName,
   type ReadResult,
 } from '../src/save/jarFile';
-import { APP_VERSION, SCHEMA_VERSION, type RawDocument } from '../src/save/schema';
+import { APP_VERSION, MIGRATIONS, SCHEMA_VERSION, migrateOneToTwo, type RawDocument } from '../src/save/schema';
 import { frame, freshJar, play, pour, saveText, toggleSeal, type Running } from './save-harness';
 import packageJson from '../package.json?raw';
 
@@ -137,7 +137,7 @@ describe('a good save', () => {
   });
 
   it('keeps the format version in step with the app', () => {
-    expect(SCHEMA_VERSION).toBe(1);
+    expect(SCHEMA_VERSION).toBe(2);
     const pkg = JSON.parse(packageJson) as { version: string };
     expect(APP_VERSION).toBe(pkg.version);
   });
@@ -333,6 +333,7 @@ describe('fields and types', () => {
       const v0 = edit(doc(), ['schemaVersion'], 0);
       const result = jarValidator.read(JSON.stringify(v0), 'file', {
         migrations: {
+          ...MIGRATIONS,
           0: (old: RawDocument): RawDocument => {
             const next = structuredClone(old) as Doc;
             next.schemaVersion = 1;
@@ -649,13 +650,16 @@ describe('names', () => {
 
 describe('migrations', () => {
   /**
-   * A stand-in for a future schema change: "version 0" called the cork `sealed: true|false`,
+   * A stand-in for an older schema: "version 0" called the cork `sealed: true|false`,
    * the name `title`, and kept CO₂ under `co2`. None of that passes the version-1 checks.
+   * It is older than jar types, so it has no jarType: the app's own migration from
+   * version 1 adds it.
    */
   function versionZero(): Doc {
     const v1 = doc();
     const v0 = structuredClone(v1);
     v0.schemaVersion = 0;
+    delete v0.jarType;
     v0.title = v1.name;
     delete v0.name;
     v0.state.sealed = v1.state.seal === 'sealed';
@@ -702,10 +706,11 @@ describe('migrations', () => {
     expectRejected(edit(v0, ['schemaVersion'], 1), 'invalid', /is missing/);
     // …the app has no migration from 0 yet…
     expectRejected(v0, 'unknownVersion');
-    // …and with one, it loads exactly as the version-1 save does.
+    // …and with one, it loads exactly as the current save does, after the app's own 1 → 2.
     const seen: number[] = [];
     const result = jarValidator.read(JSON.stringify(v0), 'file', {
       migrations: {
+        ...MIGRATIONS,
         0: (old) => {
           seen.push((old as Doc).schemaVersion as number);
           return zeroToOne(old);
@@ -715,7 +720,7 @@ describe('migrations', () => {
     expect(seen).toEqual([0]);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.migrations).toBe(1);
+    expect(result.migrations).toBe(2);
     expect(result.saved.name).toBe('Test jar');
     expect(result.saved.jar.state).toEqual(living.state);
   });
@@ -727,7 +732,7 @@ describe('migrations', () => {
       next.state.pools.co2Ppm = '1000';
       return next;
     };
-    const result = jarValidator.read(JSON.stringify(v0), 'file', { migrations: { 0: sloppy } });
+    const result = jarValidator.read(JSON.stringify(v0), 'file', { migrations: { ...MIGRATIONS, 0: sloppy } });
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.detail).toMatch(/co2Ppm must be a finite number/);
   });
@@ -750,12 +755,12 @@ describe('migrations', () => {
 
   it('refuses a migration that changes the format or stops short of the current version', () => {
     const stopsShort = jarValidator.read(JSON.stringify(versionZero()), 'file', {
-      migrations: { 0: (old) => ({ ...(zeroToOne(old) as Doc), schemaVersion: 0 }) },
+      migrations: { 0: zeroToOne, 1: (old) => ({ ...(migrateOneToTwo(old) as Doc), schemaVersion: 1 }) },
     });
     expect(stopsShort.ok).toBe(false);
     if (!stopsShort.ok) expect(stopsShort.problem).toBe('unknownVersion');
     const changesFormat = jarValidator.read(JSON.stringify(versionZero()), 'file', {
-      migrations: { 0: (old) => ({ ...(zeroToOne(old) as Doc), format: 'something-else' }) },
+      migrations: { ...MIGRATIONS, 0: (old) => ({ ...(zeroToOne(old) as Doc), format: 'something-else' }) },
     });
     expect(changesFormat.ok).toBe(false);
     if (!changesFormat.ok) expect(changesFormat.problem).toBe('notAJar');

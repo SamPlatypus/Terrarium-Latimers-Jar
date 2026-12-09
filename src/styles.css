@@ -1420,6 +1420,157 @@ p {
   outline-offset: 2px;
 }
 
+/* ─── New jar picker ───────────────────────────────────────────────────── */
+
+/* A modal card: the jar types stacked, each a whole-row tap target, with Start and Cancel under them. */
+.picker {
+  width: min(440px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: 18px;
+  overflow: auto;
+  border: 1px solid var(--float-border);
+  border-radius: 16px;
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: var(--shadow-lg);
+}
+
+.picker::backdrop {
+  background: rgba(8, 14, 11, 0.45);
+}
+
+.picker-title {
+  font: 600 var(--text-xl) / 1.2 var(--font-label);
+}
+
+.picker-intro {
+  margin-top: 4px;
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+}
+
+.picker-options {
+  display: grid;
+  gap: 10px;
+  margin: 14px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.picker-option {
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  align-items: center;
+  gap: 12px;
+  min-height: 92px;
+  padding: 8px 12px;
+  border: 1.5px solid var(--rule);
+  border-radius: 12px;
+  background: var(--panel);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.picker-option:hover {
+  background: var(--panel-sunk);
+}
+
+.picker-option:has(.picker-radio:checked) {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1.5px var(--accent);
+}
+
+.picker-option:has(.picker-radio:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.picker-options:disabled .picker-option {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.picker-radio {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.picker-preview {
+  display: block;
+  flex: none;
+}
+
+.picker-text {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.picker-name {
+  font: 600 var(--text-lg) / 1.25 var(--font-ui);
+}
+
+.picker-description {
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+  line-height: 1.35;
+}
+
+.picker-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.picker-confirm {
+  margin-top: 16px;
+  padding: 12px;
+  border-left: 4px solid var(--warn);
+  border-radius: 10px;
+  background: var(--warn-soft);
+}
+
+.picker-question {
+  font-weight: 600;
+}
+
+.picker-warning {
+  margin-top: 4px;
+  font-size: var(--text-sm);
+}
+
+.picker-confirm .picker-actions {
+  margin-top: 12px;
+}
+
+.btn-danger,
+.btn-danger:hover {
+  border-color: var(--crit);
+  background: var(--crit);
+  color: var(--panel);
+}
+
+/* The desert jar's "Too humid" status, under the health card. */
+.jar-status {
+  padding: 8px 12px;
+  border-left: 4px solid var(--warn);
+  border-radius: 10px;
+  background: var(--warn-soft);
+  font-size: var(--text-sm);
+}
+
+.pill-flag-humid {
+  background: var(--warn-soft);
+}
+
+.gauge-set {
+  display: contents;
+}
+
 .noscript {
   padding: 24px var(--gutter-right) 24px var(--gutter-left);
 }

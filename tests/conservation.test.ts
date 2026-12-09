@@ -50,11 +50,23 @@ describe('stoichiometry', () => {
       expect(Math.abs(mass)).toBeLessThan(1e-10);
     });
 
-    it(`${reaction} is equimolar in CO₂ and O₂ (ΔCO₂ ≡ −ΔO₂)`, () => {
+    it(`${reaction} is equimolar in CO₂ (free, or held as acid) and O₂ (Δ(CO₂ + acid) ≡ −ΔO₂)`, () => {
       const coefs = STOICHIOMETRY[reaction];
-      expect((coefs.co2 ?? 0) + (coefs.o2 ?? 0)).toBe(0);
+      expect((coefs.co2 ?? 0) + (coefs.storedAcid ?? 0) + (coefs.o2 ?? 0)).toBe(0);
     });
   }
+
+  it('lets the succulent take CO₂ from the air at night without giving O₂ back, and give O₂ back by day without taking CO₂', () => {
+    expect(STOICHIOMETRY.camUptake.co2).toBe(-1);
+    expect(STOICHIOMETRY.camUptake.o2 ?? 0).toBe(0);
+    expect(STOICHIOMETRY.acidFixation.o2).toBe(1);
+    expect(STOICHIOMETRY.acidFixation.co2 ?? 0).toBe(0);
+    // Over a full cycle, night uptake then day fixation, CO₂ and O₂ trade one for one.
+    const cycle = (pool: 'co2' | 'o2' | 'storedAcid'): number =>
+      (STOICHIOMETRY.camUptake[pool] ?? 0) + (STOICHIOMETRY.acidFixation[pool] ?? 0);
+    expect(cycle('co2') + cycle('o2')).toBe(0);
+    expect(cycle('storedAcid')).toBe(0);
+  });
 
   it('counts living moss at fresh weight: 5 g per g of dry CH₂O', () => {
     expect(POOL_MOLAR_MASS.mossCH2O / POOL_MOLAR_MASS.detritusCH2O).toBeCloseTo(5, 12);

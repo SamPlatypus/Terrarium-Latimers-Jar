@@ -48,15 +48,20 @@ export function independentTotals(s: TerrariumState): IndependentTotals {
   const mossDryUmol = ((s.mossBiomassGrams * 0.2) / 30.026) * 1e6; // CH₂O in 20 % dry matter
   const mossTissueWaterUmol = ((s.mossBiomassGrams * 0.8) / 18.015) * 1e6; // the other 80 %
   const detritusUmol = (s.detritusGrams / 30.026) * 1e6;
+  // The succulent (desert jar; all zero in the moss jar): dry matter as CH₂O, the
+  // water in its leaves, and the CO₂ it holds as acid (one C and two O per µmol).
+  const succulentDryUmol = (s.succulentDryGrams / 30.026) * 1e6;
+  const leafWaterUmol = (s.succulentWaterGrams / 18.015) * 1e6;
+  const acid = s.storedAcidUmol;
 
-  const water = vapor + soil + dew + mossTissueWaterUmol;
-  const organic = mossDryUmol + detritusUmol;
+  const water = vapor + soil + dew + mossTissueWaterUmol + leafWaterUmol;
+  const organic = mossDryUmol + detritusUmol + succulentDryUmol;
   return {
-    carbonUmol: co2 + organic,
+    carbonUmol: co2 + acid + organic,
     hydrogenUmol: 2 * water + 2 * organic,
-    oxygenUmol: 2 * co2 + 2 * o2 + water + organic,
-    co2PlusO2Ppm: s.co2Ppm + s.o2Ppm,
-    massMg: (co2 * 44.009 + o2 * 31.998 + water * 18.015 + organic * 30.026) / 1000,
+    oxygenUmol: 2 * co2 + 2 * acid + 2 * o2 + water + organic,
+    co2PlusO2Ppm: s.co2Ppm + s.o2Ppm + acid / umolPerPpm,
+    massMg: ((co2 + acid) * 44.009 + o2 * 31.998 + water * 18.015 + organic * 30.026) / 1000,
   };
 }
 

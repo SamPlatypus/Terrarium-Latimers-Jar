@@ -2,25 +2,33 @@
  * Latimer's Jar — headless numerical model of a sealed terrarium.
  *
  * The jar is a closed system: nothing enters or leaves except light. The model
- * therefore tracks a fixed inventory of matter moving between seven pools:
+ * therefore tracks a fixed inventory of matter moving between ten pools:
  *
  *   gas ........ CO₂, O₂, water vapour            (headspace)
  *   liquid ..... soil water, dew on the glass
  *   organic .... living moss (with its tissue water), detritus
+ *   succulent .. its dry matter, the water stored in its leaves, and the CO₂
+ *                it holds overnight as acid (desert jar)
+ *
+ * Every jar type (simulation/jarTypes.ts) has every pool; a pool its plant
+ * does not use stays at zero, and a reaction it does not run has a rate of
+ * zero, which adds exactly nothing. So the moss jar computes exactly what it
+ * always did (tests/classic-regression.test.ts).
  *
  * While sealed, matter moves only through two kinds of transfer, each of which
  * subtracts from one pool exactly what it adds to another:
  *
  *  1. Element-balanced reactions (photosynthesis, respiration, senescence,
- *     decomposition), integrated explicitly and passed through a
- *     positivity-preserving flux limiter. Every reaction is equimolar in CO₂
- *     and O₂, so CO₂ + O₂ is invariant (ΔCO₂ ≡ −ΔO₂, mole for mole).
- *  2. Physical water transfers (evaporation, condensation, dew run-off). The
- *     air equilibrates with the glass within seconds — far faster than the
+ *     decomposition, and the succulent's CAM cycle), integrated explicitly and
+ *     passed through a positivity-preserving flux limiter. Every reaction is
+ *     equimolar in CO₂ (free, or held as acid) and O₂, so CO₂ + acid + O₂ is
+ *     invariant (Δ(CO₂ + acid) ≡ −ΔO₂, mole for mole).
+ *  2. Physical water transfers (evaporation, condensation, dew run-off, and
+ *     the succulent's roots and leaves). The air equilibrates with the glass within seconds — far faster than the
  *     one-minute step — so vapour exchange is solved implicitly (backward
  *     Euler), which is unconditionally stable and cannot overshoot.
  *
- * Carbon, hydrogen and oxygen atoms, CO₂ + O₂, and total mass are conserved to
+ * Carbon, hydrogen and oxygen atoms, CO₂ + acid + O₂, and total mass are conserved to
  * floating-point precision; `massLedger()` exposes the totals so this can be
  * verified at any time (see tests/conservation.test.ts).
  *
@@ -30,7 +38,7 @@
  * ventWater), so the budget still closes exactly: see boundaryLedger().
  *
  * Flooding. pourWater() and syphonWater() move liquid water through the neck
- * (StepFluxes.addedWater). The substrate holds 50 mm when saturated; beyond
+ * (StepFluxes.addedWater). The moss jar's substrate holds 50 mm when saturated; beyond
  * that, water stands on the surface (standingWaterMm) and takes room from the
  * headspace. While the neck is open for a pour or syphon, the air displaced
  * by rising water leaves — carrying CO₂, O₂ and vapour in proportion — and air
@@ -43,44 +51,27 @@
 import {
   AIR_GLASS_WEIGHT,
   BASELINE_CLOCK_MINUTES,
-  BASELINE_CO2_PPM,
-  BASELINE_CONDENSATE_ML,
-  BASELINE_DETRITUS_G,
-  BASELINE_ISOPOD_COUNT,
-  BASELINE_MOSS_FRESH_G,
   BASELINE_O2_PPM,
-  BASELINE_RELATIVE_HUMIDITY,
-  BASELINE_SOIL_WATER_MM,
-  BASELINE_SPRINGTAIL_COUNT,
-  CO2_COMPENSATION_PPM,
-  CO2_HALF_SATURATION_PPM,
   CONDENSATE_BEADING_ML,
   CONDENSATE_MAX_ML,
   CONDENSATE_RUNOFF_TIME_MIN,
-  DECOMPOSITION_DRY_LIMIT_MM,
-  DECOMPOSITION_MOIST_OPTIMUM_MM,
-  DECOMPOSITION_RATE_PER_DAY,
   DIFFUSIVITY_CO2_M2_S,
   DIFFUSIVITY_H2O_M2_S,
   DIFFUSIVITY_O2_M2_S,
   FAUNA_FOOD_HALF_SATURATION_G,
   FAUNA_O2_HALF_SATURATION_PPM,
-  FIELD_CAPACITY_MM,
   GAS_CONSTANT_J_PER_MOL_K,
   GLASS_VAPOR_EXCHANGE_PER_MIN,
   HEADSPACE_ML,
   HEADSPACE_VOLUME_M3,
   HYPOXIC_TORPOR_ENTER_O2_PPM,
   HYPOXIC_TORPOR_EXIT_O2_PPM,
-  ISOPOD_RESPIRATION_UMOL_PER_HOUR,
   LETHAL_ANOXIA_ENTER_O2_PPM,
   LETHAL_ANOXIA_EXIT_O2_PPM,
-  LIGHT_HALF_SATURATION_PPFD,
   LIGHT_LEVELS,
   MAGNUS_A_PA,
   MAGNUS_B,
   MAGNUS_C_DEG,
-  MAX_STANDING_WATER_MM,
   MAX_STEP_MINUTES,
   MICROBE_O2_HALF_SATURATION_PPM,
   MINUTES_PER_DAY,
@@ -90,21 +81,11 @@ import {
   MOLAR_MASS_CO2,
   MOLAR_MASS_H2O,
   MOLAR_MASS_O2,
-  MOSS_CANOPY_SATURATION_G_DRY,
-  MOSS_DORMANT_RESPIRATION_FRACTION,
-  MOSS_DROUGHT_SENESCENCE_FACTOR,
   MOSS_DRY_MATTER_FRACTION,
-  MOSS_O2_HALF_SATURATION_PPM,
-  MOSS_OPTIMAL_SOIL_WATER_MM,
-  MOSS_PHOTOSYNTHESIS_MAX,
-  MOSS_RESPIRATION,
   MOSS_TISSUE_WATER_PER_CH2O,
-  MOSS_TURNOVER_DAYS,
   PEAK_PPFD,
   Q10_DECOMPOSITION,
   Q10_FAUNA,
-  Q10_MOSS_RESPIRATION,
-  Q10_PHOTOSYNTHESIS,
   REFERENCE_TEMPERATURE_C,
   ROOM_AIR_CO2_PPM,
   ROOM_AIR_O2_PPM,
@@ -114,31 +95,36 @@ import {
   ROOM_TEMP_AMPLITUDE_C,
   ROOM_TEMP_PEAK_PHASE,
   SIM_DT_MINUTES,
-  SOIL_DECOMPOSER_SHARE,
-  SOIL_WATER_CAPACITY_MM,
-  SPRINGTAIL_RESPIRATION_UMOL_PER_HOUR,
   SUBMERGED_GAS_EXCHANGE_REDUCTION,
   SUBSTRATE_TEMP_AMPLITUDE_C,
   SUBSTRATE_TEMP_LAG_PHASE,
   SUNRISE_PHASE,
   SUNSET_PHASE,
-  SURFACE_DRYING_SCALE_MM,
   SURFACE_VAPOR_EXCHANGE_PER_MIN,
   TORPOR_METABOLIC_FACTOR,
   TOTAL_GAS_UMOL,
   UMOL_CH2O_PER_GRAM,
+  UMOL_H2O_PER_GRAM,
   UMOL_H2O_PER_ML,
   UMOL_H2O_PER_MM_SOIL_WATER,
   UMOL_PER_PPM,
   VENT_RATE_CO2_PER_MIN,
   VENT_RATE_H2O_PER_MIN,
   VENT_RATE_O2_PER_MIN,
-  WILTING_POINT_MM,
   ZERO_CELSIUS_K,
   ppmToUmol,
   ventRatePerMinute,
 } from './constants';
-import { SATURATION_MM, headspaceForStanding, livingLayer, soilAeration, submergedFraction } from './habitat';
+import { desertLayer, headspaceForStanding, livingLayer, soilAeration, submergedFraction } from './habitat';
+import {
+  CLASSIC_JAR,
+  isJarTypeId,
+  jarType,
+  type JarType,
+  type JarTypeId,
+  type MossPlant,
+  type SucculentPlant,
+} from './jarTypes';
 
 // ─── Public state ────────────────────────────────────────────────────────────
 
@@ -148,21 +134,27 @@ export type HealthStatus = 'optimal' | 'hypoxic_torpor' | 'lethal_anoxia';
 export const HEALTH_STATUSES: readonly HealthStatus[] = ['optimal', 'hypoxic_torpor', 'lethal_anoxia'];
 
 export interface TerrariumState {
+  /** The kind of jar: fixed for its whole life (see jarTypes.ts). */
+  jarType: JarTypeId;
   simTimeMinutes: number;
   dayNightPhase: number; // 0.0 (midnight) to 0.5 (noon) to 1.0 (midnight)
   // Gas Pools
   co2Ppm: number; // Baseline: ~1000 ppm (~62.4 µmol)
   o2Ppm: number; // Baseline: ~209,500 ppm (~13,070 µmol / 20.95%)
   // Water Pools
-  soilWaterMm: number; // Capacity: max 50.0 mm, wilting point 8.0 mm (field capacity 25 mm; free water above it)
+  soilWaterMm: number; // Moss jar: max 50.0 mm, wilting point 8.0 mm (field capacity 25 mm; free water above it). Desert: ≈ 27.9 mm, 6.2 mm
   standingWaterMm: number; // Flooding: water standing over the saturated substrate, mm deep (1 mm ≈ 7.09 mL)
   relativeHumidity: number; // 0.0 to 100.0%
   condensedWaterMl: number; // 0.0 to 1.2 mL (dew on inner glass)
   // Biomass & Trophic Pools
-  mossBiomassGrams: number; // Baseline: ~3.0 g fresh weight (~0.6 g dry weight)
+  mossBiomassGrams: number; // Baseline: ~3.0 g fresh weight (~0.6 g dry weight); 0 in jars without moss
   detritusGrams: number; // dry weight of litter
-  isopodCount: number; // Living pill bugs: 2, fewer once any have drowned
-  springtailCount: number; // Fixed at 30
+  // The succulent (desert jar; all 0 in the moss jar)
+  succulentDryGrams: number; // dry matter of the rosette, as CH₂O
+  succulentWaterGrams: number; // water stored in its leaves
+  storedAcidUmol: number; // CO₂ taken up at night and held as acid in the leaves, µmol of CO₂
+  isopodCount: number; // Living woodlice: 2 pill bugs in the moss jar (1 in the desert jar), fewer once any have drowned
+  springtailCount: number; // Fixed at 30 in the moss jar; none in the desert jar
   // Headspace
   headspaceMl: number; // Air over the substrate and standing water: 1500 mL unless flooded; set at each pour or syphon
   // Health & Diagnostic State
@@ -191,8 +183,12 @@ export type PoolName =
   | 'soilWater'
   | 'condensate'
   | 'mossCH2O'
-  | 'detritusCH2O';
+  | 'detritusCH2O'
+  | 'succulentCH2O'
+  | 'succulentWater'
+  | 'storedAcid';
 
+/** New pools are only ever appended, so the moss jar's sums run in the same order as before. */
 export const POOL_NAMES: readonly PoolName[] = [
   'co2',
   'o2',
@@ -201,6 +197,9 @@ export const POOL_NAMES: readonly PoolName[] = [
   'condensate',
   'mossCH2O',
   'detritusCH2O',
+  'succulentCH2O',
+  'succulentWater',
+  'storedAcid',
 ];
 
 /** The canonical, molar view of a state. All values are µmol. */
@@ -211,14 +210,25 @@ export type ReactionName =
   | 'mossRespiration'
   | 'senescence'
   | 'decomposition'
-  | 'faunaRespiration';
+  | 'faunaRespiration'
+  | 'camUptake'
+  | 'acidFixation'
+  | 'succulentUptake'
+  | 'succulentRespiration'
+  | 'succulentSenescence';
 
+/** New reactions are only ever appended (see POOL_NAMES); the moss jar runs them at a rate of zero. */
 export const REACTION_NAMES: readonly ReactionName[] = [
   'photosynthesis',
   'mossRespiration',
   'senescence',
   'decomposition',
   'faunaRespiration',
+  'camUptake',
+  'acidFixation',
+  'succulentUptake',
+  'succulentRespiration',
+  'succulentSenescence',
 ];
 
 const TISSUE = MOSS_TISSUE_WATER_PER_CH2O;
@@ -228,11 +238,22 @@ const TISSUE = MOSS_TISSUE_WATER_PER_CH2O;
  * Living moss carries TISSUE µmol of water per µmol CH₂O, so moss growth draws
  * that water from the soil and dieback/respiration returns it.
  *
- *   photosynthesis    CO₂ + H₂O(+tissue) → CH₂O(moss) + O₂
- *   mossRespiration   CH₂O(moss) + O₂     → CO₂ + H₂O(+tissue)
- *   senescence        CH₂O(moss)          → CH₂O(detritus) + tissue H₂O
- *   decomposition     CH₂O(detritus) + O₂ → CO₂ + H₂O      (microbes)
- *   faunaRespiration  CH₂O(detritus) + O₂ → CO₂ + H₂O      (isopods, springtails)
+ *   photosynthesis       CO₂ + H₂O(+tissue) → CH₂O(moss) + O₂
+ *   mossRespiration      CH₂O(moss) + O₂     → CO₂ + H₂O(+tissue)
+ *   senescence           CH₂O(moss)          → CH₂O(detritus) + tissue H₂O
+ *   decomposition        CH₂O(detritus) + O₂ → CO₂ + H₂O      (microbes)
+ *   faunaRespiration     CH₂O(detritus) + O₂ → CO₂ + H₂O      (woodlice, springtails)
+ *
+ * The succulent's CAM cycle. Its stored acid is counted as the CO₂ it holds
+ * (one C, two O); the carbon backbone that carries it cycles inside the leaf
+ * and is left out. So CO₂ + stored acid + O₂ is the invariant: by night CO₂
+ * leaves the air with no O₂ in return, and by day O₂ returns with no CO₂ taken.
+ *
+ *   camUptake            CO₂(air)            → acid                       (night)
+ *   acidFixation         acid + H₂O(leaf)    → CH₂O(succulent) + O₂       (day)
+ *   succulentUptake      CO₂(air) + H₂O(leaf) → CH₂O(succulent) + O₂      (day, a little)
+ *   succulentRespiration CH₂O(succulent) + O₂ → CO₂ + H₂O(leaf)
+ *   succulentSenescence  CH₂O(succulent)     → CH₂O(detritus)
  */
 export const STOICHIOMETRY: Readonly<Record<ReactionName, Readonly<Partial<Record<PoolName, number>>>>> =
   Object.freeze({
@@ -241,6 +262,11 @@ export const STOICHIOMETRY: Readonly<Record<ReactionName, Readonly<Partial<Recor
     senescence: Object.freeze({ mossCH2O: -1, detritusCH2O: 1, soilWater: TISSUE }),
     decomposition: Object.freeze({ detritusCH2O: -1, o2: -1, co2: 1, soilWater: 1 }),
     faunaRespiration: Object.freeze({ detritusCH2O: -1, o2: -1, co2: 1, soilWater: 1 }),
+    camUptake: Object.freeze({ co2: -1, storedAcid: 1 }),
+    acidFixation: Object.freeze({ storedAcid: -1, succulentWater: -1, succulentCH2O: 1, o2: 1 }),
+    succulentUptake: Object.freeze({ co2: -1, succulentWater: -1, succulentCH2O: 1, o2: 1 }),
+    succulentRespiration: Object.freeze({ succulentCH2O: -1, o2: -1, co2: 1, succulentWater: 1 }),
+    succulentSenescence: Object.freeze({ succulentCH2O: -1, detritusCH2O: 1 }),
   });
 
 export interface ElementCounts {
@@ -258,6 +284,9 @@ export const POOL_COMPOSITION: Readonly<Record<PoolName, ElementCounts>> = Objec
   condensate: { C: 0, H: 2, O: 1 },
   mossCH2O: { C: 1, H: 2 + 2 * TISSUE, O: 1 + TISSUE },
   detritusCH2O: { C: 1, H: 2, O: 1 },
+  succulentCH2O: { C: 1, H: 2, O: 1 },
+  succulentWater: { C: 0, H: 2, O: 1 },
+  storedAcid: { C: 1, H: 0, O: 2 },
 });
 
 /** Grams per mol of each pool (living moss is counted at fresh weight). */
@@ -269,6 +298,9 @@ export const POOL_MOLAR_MASS: Readonly<Record<PoolName, number>> = Object.freeze
   condensate: MOLAR_MASS_H2O,
   mossCH2O: MOLAR_MASS_CH2O + TISSUE * MOLAR_MASS_H2O,
   detritusCH2O: MOLAR_MASS_CH2O,
+  succulentCH2O: MOLAR_MASS_CH2O,
+  succulentWater: MOLAR_MASS_H2O,
+  storedAcid: MOLAR_MASS_CO2,
 });
 
 /** The stoichiometry table flattened for the hot loop: per reaction, the pools it touches. */
@@ -303,7 +335,7 @@ export interface Environment {
   readonly phase: number;
   /** Clear-sky daylight curve, 0–1, before the placement multiplier. */
   readonly daylight: number;
-  /** Photosynthetic photon flux density at the moss (µmol m⁻² s⁻¹). */
+  /** Photosynthetic photon flux density at the plant (µmol m⁻² s⁻¹). */
   readonly ppfd: number;
   readonly roomTempC: number;
   readonly glassTempC: number;
@@ -417,9 +449,11 @@ export function oxygenLimitation(o2Ppm: number, halfSaturationPpm: number): numb
   return ((o2 / (o2 + halfSaturationPpm)) * (BASELINE_O2_PPM + halfSaturationPpm)) / BASELINE_O2_PPM;
 }
 
+const CLASSIC_MOSS = CLASSIC_JAR.plant as MossPlant;
+
 /** Moss hydration: desiccated at the wilting point, fully turgid at the optimum. */
-export function mossTurgor(soilWaterMm: number): number {
-  return smoothstep(WILTING_POINT_MM, MOSS_OPTIMAL_SOIL_WATER_MM, soilWaterMm);
+export function mossTurgor(soilWaterMm: number, moss: MossPlant = CLASSIC_MOSS): number {
+  return smoothstep(moss.wiltingPointMm, moss.optimalSoilWaterMm, soilWaterMm);
 }
 
 /**
@@ -428,21 +462,52 @@ export function mossTurgor(soilWaterMm: number): number {
  * 80 % flooded; the other half work in the leaf litter, and stop wherever
  * standing water covers it (`litterAeration` is the share still in air).
  */
-export function decomposerMoisture(soilWaterMm: number, litterAeration = 1): number {
+export function decomposerMoisture(soilWaterMm: number, litterAeration = 1, jar: JarType = CLASSIC_JAR): number {
+  const d = jar.decomposers;
   return (
-    smoothstep(DECOMPOSITION_DRY_LIMIT_MM, DECOMPOSITION_MOIST_OPTIMUM_MM, soilWaterMm) *
-    (SOIL_DECOMPOSER_SHARE * soilAeration(soilWaterMm) + (1 - SOIL_DECOMPOSER_SHARE) * litterAeration)
+    smoothstep(d.dryLimitMm, d.moistOptimumMm, soilWaterMm) *
+    (d.soilShare * soilAeration(soilWaterMm, jar) + (1 - d.soilShare) * litterAeration)
   );
 }
 
-/** Moss gas exchange left when standing water covers `submerged` (0–1) of the carpet. */
+/** A plant's gas exchange left when standing water covers `submerged` (0–1) of it: the moss carpet or the rosette. */
 export function mossGasExchange(submerged: number): number {
   return 1 - SUBMERGED_GAS_EXCHANGE_REDUCTION * submerged;
 }
 
-/** Relative water activity of the moss/soil surface. */
-export function surfaceWaterActivity(soilWaterMm: number): number {
-  return 1 - Math.exp(-Math.max(0, soilWaterMm) / SURFACE_DRYING_SCALE_MM);
+/** Relative water activity of the moss/soil surface (the sand's, in the desert jar). */
+export function surfaceWaterActivity(soilWaterMm: number, jar: JarType = CLASSIC_JAR): number {
+  return 1 - Math.exp(-Math.max(0, soilWaterMm) / jar.surfaceDryingScaleMm);
+}
+
+// ─── The succulent ───────────────────────────────────────────────────────────
+
+/** Water the rosette's leaves hold when full (g). */
+export function succulentWaterCapacityGrams(succulentDryGrams: number, plant: SucculentPlant): number {
+  return Math.max(0, succulentDryGrams) * plant.waterCapacityGPerGDry;
+}
+
+/** How full the rosette's water store is (0–1). */
+export function succulentHydration(
+  state: Pick<TerrariumState, 'succulentDryGrams' | 'succulentWaterGrams'>,
+  plant: SucculentPlant,
+): number {
+  const capacity = succulentWaterCapacityGrams(state.succulentDryGrams, plant);
+  return capacity > 0 ? clamp01(state.succulentWaterGrams / capacity) : 0;
+}
+
+/** The rosette's activity from its water store: 1 when well watered, 0 once the store is nearly spent. */
+export function succulentVigor(hydration: number, plant: SucculentPlant): number {
+  return smoothstep(plant.hydrationEmptyFraction, plant.hydrationFullFraction, hydration);
+}
+
+/** How full the overnight acid store is (0–1, can pass 1 briefly as old leaves are shed). */
+export function storedAcidFraction(
+  state: Pick<TerrariumState, 'succulentDryGrams' | 'storedAcidUmol'>,
+  plant: SucculentPlant,
+): number {
+  const capacity = Math.max(0, state.succulentDryGrams) * plant.acidCapacityUmolPerGDry;
+  return capacity > 0 ? Math.max(0, state.storedAcidUmol) / capacity : 0;
 }
 
 export function metabolicFactor(health: HealthStatus): number {
@@ -485,6 +550,11 @@ export function nextHealthStatus(current: HealthStatus, o2Ppm: number): HealthSt
 // ─── Conversions between the public state and the molar inventory ────────────
 
 const MOSS_UMOL_PER_FRESH_GRAM = MOSS_DRY_MATTER_FRACTION * UMOL_CH2O_PER_GRAM;
+
+/** The definition of a state's jar type (simulation/jarTypes.ts). */
+export function jarOf(state: Pick<TerrariumState, 'jarType'>): JarType {
+  return jarType(state.jarType);
+}
 
 /**
  * How gases are counted for a given air space. ppm are mole fractions of the
@@ -564,12 +634,89 @@ export function toInventory(state: TerrariumState): Inventory {
     condensate: state.condensedWaterMl * UMOL_H2O_PER_ML,
     mossCH2O: state.mossBiomassGrams * MOSS_UMOL_PER_FRESH_GRAM,
     detritusCH2O: state.detritusGrams * UMOL_CH2O_PER_GRAM,
+    succulentCH2O: state.succulentDryGrams * UMOL_CH2O_PER_GRAM,
+    succulentWater: state.succulentWaterGrams * UMOL_H2O_PER_GRAM,
+    storedAcid: state.storedAcidUmol,
   };
+}
+
+/** A plant model's rates, per minute, worked out once per jar type. */
+interface MossRates {
+  readonly kind: 'moss';
+  readonly plant: MossPlant;
+  readonly photosynthesisMaxPerMin: number;
+  readonly respirationPerMin: number;
+  readonly senescencePerMin: number;
+}
+
+interface SucculentRates {
+  readonly kind: 'succulent';
+  readonly plant: SucculentPlant;
+  readonly nightUptakePerMin: number;
+  readonly dayFixationPerMin: number;
+  readonly dayUptakePerMin: number;
+  readonly respirationPerMin: number;
+  readonly senescencePerMin: number;
+  readonly waterUmolPerGDry: number;
+  readonly rootRefillPerMin: number;
+  readonly transpirationPerMin: number;
+}
+
+interface JarRates {
+  readonly jar: JarType;
+  readonly plant: MossRates | SucculentRates;
+  /** The surface's vapour exchange with the air (per minute): exactly SURFACE_VAPOR_EXCHANGE_PER_MIN in the moss jar. */
+  readonly surfaceExchangePerMin: number;
+  readonly decompositionPerMin: number;
+  readonly isopodPerMin: number;
+  readonly springtailPerMin: number;
+}
+
+const JAR_RATES = new Map<JarTypeId, JarRates>();
+
+/** Per-minute rates for a jar type, from the same expressions the moss jar has always used. */
+function ratesFor(jar: JarType): JarRates {
+  const cached = JAR_RATES.get(jar.id);
+  if (cached) return cached;
+  const p = jar.plant;
+  const plant: MossRates | SucculentRates =
+    p.kind === 'moss'
+      ? {
+          kind: 'moss',
+          plant: p,
+          photosynthesisMaxPerMin: p.photosynthesisMax / MINUTES_PER_HOUR,
+          respirationPerMin: p.respiration / MINUTES_PER_HOUR,
+          senescencePerMin: 1 / (p.turnoverDays * MINUTES_PER_DAY),
+        }
+      : {
+          kind: 'succulent',
+          plant: p,
+          nightUptakePerMin: p.nightUptakeMax / MINUTES_PER_HOUR,
+          dayFixationPerMin: p.dayFixationMax / MINUTES_PER_HOUR,
+          dayUptakePerMin: p.dayUptakeMax / MINUTES_PER_HOUR,
+          respirationPerMin: p.respiration / MINUTES_PER_HOUR,
+          senescencePerMin: 1 / (p.turnoverDays * MINUTES_PER_DAY),
+          waterUmolPerGDry: p.waterCapacityGPerGDry * UMOL_H2O_PER_GRAM,
+          rootRefillPerMin: p.rootRefillPerDay / MINUTES_PER_DAY,
+          transpirationPerMin: p.transpirationPerDay / MINUTES_PER_DAY,
+        };
+  const rates: JarRates = Object.freeze({
+    jar,
+    plant: Object.freeze(plant),
+    surfaceExchangePerMin: SURFACE_VAPOR_EXCHANGE_PER_MIN * jar.surfaceVaporConductance,
+    decompositionPerMin: jar.decomposers.ratePerDay / MINUTES_PER_DAY,
+    isopodPerMin: jar.animals.isopodRespirationUmolPerHour / MINUTES_PER_HOUR,
+    springtailPerMin: jar.animals.springtailRespirationUmolPerHour / MINUTES_PER_HOUR,
+  });
+  JAR_RATES.set(jar.id, rates);
+  return rates;
 }
 
 interface Working {
   t: number;
   health: HealthStatus;
+  readonly jar: JarType;
+  readonly rates: JarRates;
   readonly isopods: number;
   readonly springtails: number;
   readonly inv: Inventory;
@@ -578,22 +725,27 @@ interface Working {
 
 function fromWorking(w: Working): TerrariumState {
   const phase = phaseOf(w.t);
-  const { inv, basis } = w;
+  const { inv, basis, jar } = w;
   const vaporCapacity = saturationVaporUmol(airTemperatureC(phase)) * basis.scale;
-  // Liquid beyond the 50 mm the pores hold stands on the surface.
+  // Liquid beyond what the pores hold (50 mm in the moss jar) stands on the surface.
+  const saturation = jar.saturationMm;
   const bedMm = inv.soilWater / UMOL_H2O_PER_MM_SOIL_WATER;
-  const flooded = bedMm > SATURATION_MM;
+  const flooded = bedMm > saturation;
   return {
+    jarType: jar.id,
     simTimeMinutes: w.t,
     dayNightPhase: phase,
     co2Ppm: inv.co2 / basis.umolPerPpm,
     o2Ppm: inv.o2 / basis.umolPerPpm,
-    soilWaterMm: flooded ? SATURATION_MM : bedMm,
-    standingWaterMm: flooded ? bedMm - SATURATION_MM : 0,
+    soilWaterMm: flooded ? saturation : bedMm,
+    standingWaterMm: flooded ? bedMm - saturation : 0,
     relativeHumidity: (100 * inv.vapor) / vaporCapacity,
     condensedWaterMl: inv.condensate / UMOL_H2O_PER_ML,
     mossBiomassGrams: inv.mossCH2O / MOSS_UMOL_PER_FRESH_GRAM,
     detritusGrams: inv.detritusCH2O / UMOL_CH2O_PER_GRAM,
+    succulentDryGrams: inv.succulentCH2O / UMOL_CH2O_PER_GRAM,
+    succulentWaterGrams: inv.succulentWater / UMOL_H2O_PER_GRAM,
+    storedAcidUmol: inv.storedAcid,
     isopodCount: w.isopods,
     springtailCount: w.springtails,
     headspaceMl: basis.headspaceMl,
@@ -601,16 +753,34 @@ function fromWorking(w: Working): TerrariumState {
   };
 }
 
+function workingFor(state: TerrariumState, inv: Inventory, basis: GasBasis): Working {
+  const jar = jarOf(state);
+  return {
+    t: state.simTimeMinutes,
+    health: state.healthStatus,
+    jar,
+    rates: ratesFor(jar),
+    isopods: state.isopodCount,
+    springtails: state.springtailCount,
+    inv,
+    basis,
+  };
+}
+
 // ─── Conservation ledger ─────────────────────────────────────────────────────
 
 export interface MassLedger {
-  /** Carbon atoms in CO₂, moss and detritus (µmol). */
+  /** Carbon atoms in CO₂, the plants, their stored acid and detritus (µmol). */
   readonly carbonUmol: number;
   /** Hydrogen atoms in all water and organic matter (µmol). */
   readonly hydrogenUmol: number;
   /** Oxygen atoms in all gases, water and organic matter (µmol). */
   readonly oxygenUmol: number;
-  /** The stoichiometric invariant: CO₂ + O₂ (µmol). */
+  /**
+   * The stoichiometric invariant: CO₂ + O₂, plus the CO₂ a succulent holds as
+   * acid overnight (µmol). Its name predates the acid pool, which is zero in
+   * the moss jar.
+   */
   readonly co2PlusO2Umol: number;
   /** Mass of every reactive species, moss at fresh weight (mg). N₂/Ar are inert and omitted. */
   readonly reactiveMassMg: number;
@@ -633,7 +803,7 @@ export function inventoryLedger(inv: Inventory): MassLedger {
     carbonUmol: carbon,
     hydrogenUmol: hydrogen,
     oxygenUmol: oxygen,
-    co2PlusO2Umol: inv.co2 + inv.o2,
+    co2PlusO2Umol: inv.co2 + inv.o2 + inv.storedAcid,
     reactiveMassMg: massUg / 1000,
   };
 }
@@ -694,6 +864,21 @@ export interface StepFluxes {
   addedWater: number;
   /** Simulated minutes these totals cover. */
   minutes: number;
+  // The succulent (desert jar; zero in the moss jar).
+  /** CO₂ taken from the air at night and stored as acid. */
+  camUptake: number;
+  /** Stored acid fixed into sugar by day, releasing as much O₂. */
+  acidFixation: number;
+  /** CO₂ taken straight from the air by day and fixed. */
+  succulentUptake: number;
+  /** CO₂ released by the succulent's respiration. */
+  succulentRespiration: number;
+  /** CH₂O moved from the succulent's old leaves to litter. */
+  succulentSenescence: number;
+  /** H₂O drawn by the roots from the substrate into the leaves (net; negative: returned to it). */
+  rootUptake: number;
+  /** H₂O lost from the leaves to the air. */
+  transpiration: number;
 }
 
 export function zeroFluxes(): StepFluxes {
@@ -711,8 +896,18 @@ export function zeroFluxes(): StepFluxes {
     ventWater: 0,
     addedWater: 0,
     minutes: 0,
+    camUptake: 0,
+    acidFixation: 0,
+    succulentUptake: 0,
+    succulentRespiration: 0,
+    succulentSenescence: 0,
+    rootUptake: 0,
+    transpiration: 0,
   };
 }
+
+/** The StepFluxes fields, in order. */
+export const FLUX_NAMES: readonly (keyof StepFluxes)[] = Object.freeze(Object.keys(zeroFluxes()) as (keyof StepFluxes)[]);
 
 /** Add one set of integrated fluxes into another (e.g. to total a run). */
 export function accumulateFluxes(into: StepFluxes, from: StepFluxes): StepFluxes {
@@ -739,72 +934,211 @@ export function boundaryLedger(f: StepFluxes): MassLedger {
 /** Net change of headspace CO₂ implied by a set of fluxes, in ppm per hour of a `headspaceMl` air space. */
 export function netCo2PpmPerHour(f: StepFluxes, headspaceMl: number = HEADSPACE_ML): number {
   if (f.minutes <= 0) return 0;
-  const net = f.mossRespiration + f.decomposition + f.faunaRespiration - f.photosynthesis;
+  const net =
+    f.mossRespiration +
+    f.decomposition +
+    f.faunaRespiration -
+    f.photosynthesis +
+    f.succulentRespiration -
+    f.camUptake -
+    f.succulentUptake;
   return (net / gasBasisFor(headspaceMl).umolPerPpm / f.minutes) * MINUTES_PER_HOUR;
 }
 
 // ─── Process rates ───────────────────────────────────────────────────────────
 
-const PHOTOSYNTHESIS_MAX_PER_MIN = MOSS_PHOTOSYNTHESIS_MAX / MINUTES_PER_HOUR;
-const MOSS_RESPIRATION_PER_MIN = MOSS_RESPIRATION / MINUTES_PER_HOUR;
-const SENESCENCE_PER_MIN = 1 / (MOSS_TURNOVER_DAYS * MINUTES_PER_DAY);
-const DECOMPOSITION_PER_MIN = DECOMPOSITION_RATE_PER_DAY / MINUTES_PER_DAY;
-const ISOPOD_PER_MIN = ISOPOD_RESPIRATION_UMOL_PER_HOUR / MINUTES_PER_HOUR;
-const SPRINGTAIL_PER_MIN = SPRINGTAIL_RESPIRATION_UMOL_PER_HOUR / MINUTES_PER_HOUR;
+/** Where each reaction's rate goes in `out` (REACTION_NAMES order). */
+const R_PHOTOSYNTHESIS = 0;
+const R_MOSS_RESPIRATION = 1;
+const R_SENESCENCE = 2;
+const R_DECOMPOSITION = 3;
+const R_FAUNA = 4;
+const R_CAM_UPTAKE = 5;
+const R_ACID_FIXATION = 6;
+const R_SUCCULENT_UPTAKE = 7;
+const R_SUCCULENT_RESPIRATION = 8;
+const R_SUCCULENT_SENESCENCE = 9;
 
-/** Instantaneous reaction rates (µmol per minute), written into `out` in REACTION_NAMES order. */
-function reactionRates(w: Working, ppfd: number, tempC: number, out: Float64Array): void {
-  const { inv, basis } = w;
+/**
+ * The moss carpet's reactions (photosynthesis, respiration, dieback), written
+ * into `out`. Returns the share of the litter still in air.
+ */
+function mossRates(
+  w: Working,
+  m: MossRates,
+  ppfd: number,
+  tempC: number,
+  co2Ppm: number,
+  o2Ppm: number,
+  bedMm: number,
+  soilMm: number,
+  detritusG: number,
+  out: Float64Array,
+): number {
+  const { inv } = w;
+  const plant = m.plant;
+  const saturation = w.jar.saturationMm;
   const mossDryG = Math.max(0, inv.mossCH2O) / UMOL_CH2O_PER_GRAM;
-  const detritusG = Math.max(0, inv.detritusCH2O) / UMOL_CH2O_PER_GRAM;
-  const co2Ppm = inv.co2 / basis.umolPerPpm;
-  const o2Ppm = inv.o2 / basis.umolPerPpm;
-  const bedMm = inv.soilWater / UMOL_H2O_PER_MM_SOIL_WATER;
-  const soilMm = bedMm > SATURATION_MM ? SATURATION_MM : bedMm;
-  const turgor = mossTurgor(soilMm);
+  const turgor = mossTurgor(soilMm, plant);
 
   // Standing water drowns the litter and, as it rises, the moss carpet.
   let mossExchange = 1;
   let litterAeration = 1;
-  if (bedMm > SATURATION_MM) {
-    const standingCm = (bedMm - SATURATION_MM) / 10;
+  if (bedMm > saturation) {
+    const standingCm = (bedMm - saturation) / 10;
     const layer = livingLayer(detritusG, Math.max(0, inv.mossCH2O) / MOSS_UMOL_PER_FRESH_GRAM);
     mossExchange = mossGasExchange(submergedFraction(standingCm, layer.mossBaseCm, layer.canopyTopCm));
     litterAeration = 1 - submergedFraction(standingCm, 0, layer.litterCm);
   }
 
-  const canopy = MOSS_CANOPY_SATURATION_G_DRY * (1 - Math.exp(-mossDryG / MOSS_CANOPY_SATURATION_G_DRY));
-  const light = ppfd / (ppfd + LIGHT_HALF_SATURATION_PPFD);
-  const co2Above = Math.max(0, co2Ppm - CO2_COMPENSATION_PPM);
-  const carbonSupply = co2Above / (co2Above + CO2_HALF_SATURATION_PPM);
-  out[0] =
-    PHOTOSYNTHESIS_MAX_PER_MIN *
+  const canopy = plant.canopySaturationGDry * (1 - Math.exp(-mossDryG / plant.canopySaturationGDry));
+  const light = ppfd / (ppfd + plant.lightHalfSaturationPpfd);
+  const co2Above = Math.max(0, co2Ppm - plant.co2CompensationPpm);
+  const carbonSupply = co2Above / (co2Above + plant.co2HalfSaturationPpm);
+  out[R_PHOTOSYNTHESIS] =
+    m.photosynthesisMaxPerMin *
     canopy *
     light *
     carbonSupply *
     turgor *
-    q10Factor(Q10_PHOTOSYNTHESIS, tempC) *
+    q10Factor(plant.q10Photosynthesis, tempC) *
     mossExchange;
 
-  out[1] =
-    MOSS_RESPIRATION_PER_MIN *
+  out[R_MOSS_RESPIRATION] =
+    m.respirationPerMin *
     mossDryG *
-    (MOSS_DORMANT_RESPIRATION_FRACTION + (1 - MOSS_DORMANT_RESPIRATION_FRACTION) * turgor) *
-    q10Factor(Q10_MOSS_RESPIRATION, tempC) *
-    oxygenLimitation(o2Ppm, MOSS_O2_HALF_SATURATION_PPM) *
+    (plant.dormantRespirationFraction + (1 - plant.dormantRespirationFraction) * turgor) *
+    q10Factor(plant.q10Respiration, tempC) *
+    oxygenLimitation(o2Ppm, plant.o2HalfSaturationPpm) *
     mossExchange;
 
-  out[2] = Math.max(0, inv.mossCH2O) * SENESCENCE_PER_MIN * (1 + MOSS_DROUGHT_SENESCENCE_FACTOR * (1 - turgor));
+  out[R_SENESCENCE] = Math.max(0, inv.mossCH2O) * m.senescencePerMin * (1 + plant.droughtSenescenceFactor * (1 - turgor));
 
-  out[3] =
+  // No succulent in a moss jar.
+  out[R_CAM_UPTAKE] = 0;
+  out[R_ACID_FIXATION] = 0;
+  out[R_SUCCULENT_UPTAKE] = 0;
+  out[R_SUCCULENT_RESPIRATION] = 0;
+  out[R_SUCCULENT_SENESCENCE] = 0;
+  return litterAeration;
+}
+
+/**
+ * The succulent's reactions, written into `out`: crassulacean acid metabolism.
+ * In the dark its pores open and CO₂ goes into acid, with no O₂ released. In
+ * the light the pores close, the acid is broken down again inside the leaf and
+ * its carbon fixed, releasing O₂, while little CO₂ is taken from the air; once
+ * the acid runs low late in the day the pores open a little. Its water comes
+ * from the store in its leaves, so drought slows it only once that runs low.
+ * Returns the share of the litter still in air.
+ */
+function succulentRates(
+  w: Working,
+  s: SucculentRates,
+  ppfd: number,
+  tempC: number,
+  co2Ppm: number,
+  o2Ppm: number,
+  bedMm: number,
+  detritusG: number,
+  out: Float64Array,
+): number {
+  const { inv } = w;
+  const plant = s.plant;
+  const saturation = w.jar.saturationMm;
+  const dryG = Math.max(0, inv.succulentCH2O) / UMOL_CH2O_PER_GRAM;
+  const waterCapacity = dryG * s.waterUmolPerGDry;
+  const hydration = waterCapacity > 0 ? clamp01(Math.max(0, inv.succulentWater) / waterCapacity) : 0;
+  const vigor = succulentVigor(hydration, plant);
+  const acidCapacity = dryG * plant.acidCapacityUmolPerGDry;
+  const acidFraction = acidCapacity > 0 ? Math.max(0, inv.storedAcid) / acidCapacity : 0;
+
+  // Standing water drowns the litter and, as it rises, the rosette.
+  let exchange = 1;
+  let litterAeration = 1;
+  if (bedMm > saturation) {
+    const standingCm = (bedMm - saturation) / 10;
+    const layer = desertLayer(detritusG, dryG, plant.heightCm, hydration);
+    exchange = mossGasExchange(submergedFraction(standingCm, 0, layer.plantTopCm));
+    litterAeration = 1 - submergedFraction(standingCm, 0, layer.litterCm);
+  }
+
+  const size = plant.sizeSaturationGDry * (1 - Math.exp(-dryG / plant.sizeSaturationGDry));
+  const fixQ10 = q10Factor(plant.q10Photosynthesis, tempC);
+
+  // Night: CO₂ into acid while there is room for it.
+  const dark = 1 - smoothstep(0, plant.nightLightLimitPpfd, ppfd);
+  const nightCo2 = Math.max(0, co2Ppm - plant.nightCo2CompensationPpm);
+  const room = acidFraction >= 1 ? 0 : 1 - acidFraction;
+  out[R_CAM_UPTAKE] =
+    s.nightUptakePerMin *
+    size *
+    dark *
+    (nightCo2 / (nightCo2 + plant.nightCo2HalfSaturationPpm)) *
+    room *
+    vigor *
+    fixQ10 *
+    exchange;
+
+  // Day: the acid released and fixed behind closed pores…
+  const light = ppfd / (ppfd + plant.lightHalfSaturationPpfd);
+  const acidSupply = acidFraction / (acidFraction + plant.acidHalfSaturationFraction);
+  out[R_ACID_FIXATION] = s.dayFixationPerMin * size * light * acidSupply * vigor * fixQ10;
+
+  // …and, once it runs low, a little CO₂ straight from the air.
+  const dayCo2 = Math.max(0, co2Ppm - plant.dayCo2CompensationPpm);
+  out[R_SUCCULENT_UPTAKE] =
+    s.dayUptakePerMin *
+    size *
+    light *
+    (dayCo2 / (dayCo2 + plant.dayCo2HalfSaturationPpm)) *
+    (1 - acidSupply) *
+    vigor *
+    fixQ10 *
+    exchange;
+
+  out[R_SUCCULENT_RESPIRATION] =
+    s.respirationPerMin *
+    dryG *
+    (plant.dormantRespirationFraction + (1 - plant.dormantRespirationFraction) * vigor) *
+    q10Factor(plant.q10Respiration, tempC) *
+    oxygenLimitation(o2Ppm, plant.o2HalfSaturationPpm) *
+    exchange;
+
+  out[R_SUCCULENT_SENESCENCE] =
+    Math.max(0, inv.succulentCH2O) * s.senescencePerMin * (1 + plant.droughtSenescenceFactor * (1 - vigor));
+
+  // No moss in a succulent jar.
+  out[R_PHOTOSYNTHESIS] = 0;
+  out[R_MOSS_RESPIRATION] = 0;
+  out[R_SENESCENCE] = 0;
+  return litterAeration;
+}
+
+/** Instantaneous reaction rates (µmol per minute), written into `out` in REACTION_NAMES order. */
+function reactionRates(w: Working, ppfd: number, tempC: number, out: Float64Array): void {
+  const { inv, basis, jar, rates } = w;
+  const detritusG = Math.max(0, inv.detritusCH2O) / UMOL_CH2O_PER_GRAM;
+  const co2Ppm = inv.co2 / basis.umolPerPpm;
+  const o2Ppm = inv.o2 / basis.umolPerPpm;
+  const bedMm = inv.soilWater / UMOL_H2O_PER_MM_SOIL_WATER;
+  const saturation = jar.saturationMm;
+  const soilMm = bedMm > saturation ? saturation : bedMm;
+
+  const litterAeration =
+    rates.plant.kind === 'moss'
+      ? mossRates(w, rates.plant, ppfd, tempC, co2Ppm, o2Ppm, bedMm, soilMm, detritusG, out)
+      : succulentRates(w, rates.plant, ppfd, tempC, co2Ppm, o2Ppm, bedMm, detritusG, out);
+
+  out[R_DECOMPOSITION] =
     Math.max(0, inv.detritusCH2O) *
-    DECOMPOSITION_PER_MIN *
+    rates.decompositionPerMin *
     q10Factor(Q10_DECOMPOSITION, tempC) *
-    decomposerMoisture(soilMm, litterAeration) *
+    decomposerMoisture(soilMm, litterAeration, jar) *
     oxygenLimitation(o2Ppm, MICROBE_O2_HALF_SATURATION_PPM);
 
-  const routine = w.isopods * ISOPOD_PER_MIN + w.springtails * SPRINGTAIL_PER_MIN;
-  out[4] =
+  const routine = w.isopods * rates.isopodPerMin + w.springtails * rates.springtailPerMin;
+  out[R_FAUNA] =
     routine *
     metabolicFactor(w.health) *
     (detritusG / (detritusG + FAUNA_FOOD_HALF_SATURATION_G)) *
@@ -874,9 +1208,9 @@ function exchangeVapor(
   const { inv, basis } = w;
   const roomVapor = basis.roomVaporUmol;
   const soilMm = inv.soilWater / UMOL_H2O_PER_MM_SOIL_WATER;
-  const surfaceTarget = saturationVaporUmol(substrateTempC) * basis.scale * surfaceWaterActivity(soilMm);
+  const surfaceTarget = saturationVaporUmol(substrateTempC) * basis.scale * surfaceWaterActivity(soilMm, w.jar);
   const glassTarget = saturationVaporUmol(glassTempC) * basis.scale;
-  const kSurface = SURFACE_VAPOR_EXCHANGE_PER_MIN * dt;
+  const kSurface = w.rates.surfaceExchangePerMin * dt;
   const kGlass = GLASS_VAPOR_EXCHANGE_PER_MIN * dt;
   // Unsealed, the room is a third, inexhaustible reservoir pulling on the air.
   const kRoom = sealed ? 0 : basis.ventH2oPerMin * dt;
@@ -916,6 +1250,43 @@ function exchangeVapor(
   fluxes.evaporation += fromSurface;
   fluxes.condensation -= fromGlass;
   fluxes.ventWater += fromRoom;
+}
+
+/**
+ * The succulent's water: the roots refill the leaves' store from moist
+ * substrate (and return any water the store cannot hold, as old leaves are
+ * shed), and the leaves lose a little to dry air. Both are exact exponential
+ * relaxations over the step, so neither can overdraw a pool.
+ */
+function moveLeafWater(w: Working, s: SucculentRates, dt: number, airTempC: number, fluxes: StepFluxes): void {
+  const { inv, jar, basis } = w;
+  const plant = s.plant;
+  const capacity = (Math.max(0, inv.succulentCH2O) / UMOL_CH2O_PER_GRAM) * s.waterUmolPerGDry;
+  let fromSoil = 0;
+  if (inv.succulentWater > capacity) {
+    fromSoil = capacity - inv.succulentWater;
+  } else {
+    const bedMm = inv.soilWater / UMOL_H2O_PER_MM_SOIL_WATER;
+    const moist = smoothstep(plant.rootDryMm, plant.rootMoistMm, Math.min(bedMm, jar.saturationMm));
+    if (moist > 0) {
+      const wanted = (capacity - inv.succulentWater) * -Math.expm1(-s.rootRefillPerMin * moist * dt);
+      fromSoil = Math.min(wanted, Math.max(0, inv.soilWater));
+    }
+  }
+  if (fromSoil !== 0) {
+    inv.soilWater -= fromSoil;
+    inv.succulentWater += fromSoil;
+    fluxes.rootUptake += fromSoil;
+  }
+
+  const airRh = inv.vapor / (saturationVaporUmol(airTempC) * basis.scale);
+  const dryness = 1 - clamp01(airRh);
+  if (dryness > 0 && inv.succulentWater > 0) {
+    const lost = inv.succulentWater * -Math.expm1(-s.transpirationPerMin * dryness * dt);
+    inv.succulentWater -= lost;
+    inv.vapor += lost;
+    fluxes.transpiration += lost;
+  }
 }
 
 /**
@@ -990,11 +1361,18 @@ function integrate(w: Working, tEnd: number, lightLevel: number, sealed: boolean
   for (let r = 0; r < extents.length; r++) extents[r] = extents[r]! * dt;
   limitExtents(inv, extents);
   applyReactions(inv, extents);
-  fluxes.photosynthesis += extents[0]!;
-  fluxes.mossRespiration += extents[1]!;
-  fluxes.senescence += extents[2]!;
-  fluxes.decomposition += extents[3]!;
-  fluxes.faunaRespiration += extents[4]!;
+  fluxes.photosynthesis += extents[R_PHOTOSYNTHESIS]!;
+  fluxes.mossRespiration += extents[R_MOSS_RESPIRATION]!;
+  fluxes.senescence += extents[R_SENESCENCE]!;
+  fluxes.decomposition += extents[R_DECOMPOSITION]!;
+  fluxes.faunaRespiration += extents[R_FAUNA]!;
+  fluxes.camUptake += extents[R_CAM_UPTAKE]!;
+  fluxes.acidFixation += extents[R_ACID_FIXATION]!;
+  fluxes.succulentUptake += extents[R_SUCCULENT_UPTAKE]!;
+  fluxes.succulentRespiration += extents[R_SUCCULENT_RESPIRATION]!;
+  fluxes.succulentSenescence += extents[R_SUCCULENT_SENESCENCE]!;
+  // The succulent's roots and leaves move water too.
+  if (w.rates.plant.kind === 'succulent') moveLeafWater(w, w.rates.plant, dt, airTemperatureC(phaseMid), fluxes);
 
   // 2. Open neck — gases diffuse to and from the room.
   if (!sealed) ventGases(w, dt, fluxes);
@@ -1041,14 +1419,7 @@ export function stepDetailed(
 
   if (dtMinutes === 0) return { state: { ...state }, fluxes: zeroFluxes() };
 
-  const w: Working = {
-    t: state.simTimeMinutes,
-    health: state.healthStatus,
-    isopods: state.isopodCount,
-    springtails: state.springtailCount,
-    inv: toInventory(state),
-    basis: gasBasisFor(state.headspaceMl),
-  };
+  const w = workingFor(state, toInventory(state), gasBasisFor(state.headspaceMl));
   const fluxes = zeroFluxes();
   const t0 = state.simTimeMinutes;
   const substeps = Math.max(1, Math.ceil(dtMinutes / MAX_STEP_MINUTES - 1e-9));
@@ -1102,22 +1473,16 @@ function rebaseHeadspace(inv: Inventory, from: GasBasis, to: GasBasis, fluxes: S
 
 /** Finish an event at the state's own time: settle the air space, then read the inventory back. */
 function settleWaterEvent(state: TerrariumState, inv: Inventory, fluxes: StepFluxes): StepResult {
-  if (fluxes.addedWater === 0 && headspaceForStanding(state.standingWaterMm) === state.headspaceMl) {
+  const jar = jarOf(state);
+  if (fluxes.addedWater === 0 && headspaceForStanding(state.standingWaterMm, jar) === state.headspaceMl) {
     // Nothing moved: hand the state back untouched rather than round-tripped.
     return { state: { ...state }, fluxes };
   }
+  const saturation = jar.saturationMm;
   const bedMm = inv.soilWater / UMOL_H2O_PER_MM_SOIL_WATER;
-  const basis = gasBasisFor(headspaceForStanding(bedMm > SATURATION_MM ? bedMm - SATURATION_MM : 0));
+  const basis = gasBasisFor(headspaceForStanding(bedMm > saturation ? bedMm - saturation : 0, jar));
   rebaseHeadspace(inv, gasBasisFor(state.headspaceMl), basis, fluxes);
-  const w: Working = {
-    t: state.simTimeMinutes,
-    health: state.healthStatus,
-    isopods: state.isopodCount,
-    springtails: state.springtailCount,
-    inv,
-    basis,
-  };
-  return { state: fromWorking(w), fluxes };
+  return { state: fromWorking(workingFor(state, inv, basis)), fluxes };
 }
 
 function checkVolume(volumeMl: number): void {
@@ -1132,16 +1497,18 @@ export function addedWaterMl(f: StepFluxes): number {
 }
 
 /**
- * Pour room-temperature water onto the moss through the neck. It tops the soil
- * up to field capacity, drains to the water table, saturates the stack and
- * then stands on the surface; pouring stops at MAX_STANDING_WATER_MM. The
+ * Pour room-temperature water onto the moss (or the sand) through the neck. It
+ * tops the substrate up to field capacity, drains to the water table,
+ * saturates the stack and then stands on the surface; pouring stops once the
+ * jar type's maximum depth stands (MAX_STANDING_WATER_MM in the moss jar). The
  * water poured is reported as `fluxes.addedWater`. Pure.
  */
 export function pourWater(state: TerrariumState, volumeMl: number): StepResult {
   checkVolume(volumeMl);
+  const jar = jarOf(state);
   const inv = toInventory(state);
   const fluxes = zeroFluxes();
-  const room = Math.max(0, SATURATION_MM + MAX_STANDING_WATER_MM - (state.soilWaterMm + state.standingWaterMm));
+  const room = Math.max(0, jar.saturationMm + jar.maxStandingWaterMm - (state.soilWaterMm + state.standingWaterMm));
   const addMm = Math.min(volumeMl / ML_PER_MM_SOIL_WATER, room);
   if (addMm > 0) {
     const added = addMm * UMOL_H2O_PER_MM_SOIL_WATER;
@@ -1157,9 +1524,10 @@ export function pourWater(state: TerrariumState, volumeMl: number): StepResult {
  */
 export function syphonWater(state: TerrariumState, volumeMl: number): StepResult {
   checkVolume(volumeMl);
+  const jar = jarOf(state);
   const inv = toInventory(state);
   const fluxes = zeroFluxes();
-  const free = Math.max(0, state.soilWaterMm + state.standingWaterMm - FIELD_CAPACITY_MM);
+  const free = Math.max(0, state.soilWaterMm + state.standingWaterMm - jar.fieldCapacityMm);
   const takeMm = Math.min(volumeMl / ML_PER_MM_SOIL_WATER, free);
   if (takeMm > 0) {
     const taken = Math.min(takeMm * UMOL_H2O_PER_MM_SOIL_WATER, inv.soilWater);
@@ -1181,27 +1549,39 @@ export function equalizeHeadspace(state: TerrariumState): StepResult {
 // ─── Construction & validation ───────────────────────────────────────────────
 
 /**
- * A freshly sealed jar at 07:00 on day 1. Overrides are validated; the day/night
- * phase is always derived from simTimeMinutes, and the health status from O₂
- * unless given explicitly.
+ * A fresh jar at 07:00 on day 1: the classic moss jar unless `overrides.jarType`
+ * names another type, set up as that type starts (simulation/jarTypes.ts).
+ * Overrides are validated; the day/night phase is always derived from
+ * simTimeMinutes, and the health status from O₂ unless given explicitly.
  */
 export function createInitialState(overrides: Partial<TerrariumState> = {}): TerrariumState {
+  const id: unknown = overrides.jarType ?? CLASSIC_JAR.id;
+  if (!isJarTypeId(id)) throw new RangeError(`Invalid terrarium state: unknown jar type ${JSON.stringify(id)}`);
+  const jar = jarType(id);
+  const { start, plant } = jar;
   const simTimeMinutes = overrides.simTimeMinutes ?? BASELINE_CLOCK_MINUTES;
-  const o2Ppm = overrides.o2Ppm ?? BASELINE_O2_PPM;
+  const o2Ppm = overrides.o2Ppm ?? start.o2Ppm;
   // A flooded jar is saturated beneath its standing water, and has that much less air.
   const standingWaterMm = overrides.standingWaterMm ?? 0;
-  const soilWaterMm = overrides.soilWaterMm ?? (standingWaterMm > 0 ? SATURATION_MM : BASELINE_SOIL_WATER_MM);
-  const headspaceMl = overrides.headspaceMl ?? headspaceForStanding(standingWaterMm);
+  const soilWaterMm = overrides.soilWaterMm ?? (standingWaterMm > 0 ? jar.saturationMm : start.soilWaterMm);
+  const headspaceMl = overrides.headspaceMl ?? headspaceForStanding(standingWaterMm, jar);
+  const succulent = plant.kind === 'succulent' ? plant : null;
   const state: TerrariumState = {
-    co2Ppm: BASELINE_CO2_PPM,
-    relativeHumidity: BASELINE_RELATIVE_HUMIDITY,
-    condensedWaterMl: BASELINE_CONDENSATE_ML,
-    mossBiomassGrams: BASELINE_MOSS_FRESH_G,
-    detritusGrams: BASELINE_DETRITUS_G,
-    isopodCount: BASELINE_ISOPOD_COUNT,
-    springtailCount: BASELINE_SPRINGTAIL_COUNT,
+    co2Ppm: start.co2Ppm,
+    relativeHumidity: start.relativeHumidity,
+    condensedWaterMl: start.condensedWaterMl,
+    mossBiomassGrams: plant.kind === 'moss' ? plant.baselineFreshG : 0,
+    detritusGrams: start.detritusGrams,
+    succulentDryGrams: succulent ? succulent.baselineDryG : 0,
+    succulentWaterGrams: succulent ? succulentWaterCapacityGrams(succulent.baselineDryG, succulent) : 0,
+    storedAcidUmol: succulent
+      ? succulent.baselineDryG * succulent.acidCapacityUmolPerGDry * succulent.baselineAcidFraction
+      : 0,
+    isopodCount: jar.animals.isopods,
+    springtailCount: jar.animals.springtails,
     healthStatus: classifyHealth(o2Ppm),
     ...overrides,
+    jarType: id,
     soilWaterMm,
     standingWaterMm,
     headspaceMl,
@@ -1210,9 +1590,6 @@ export function createInitialState(overrides: Partial<TerrariumState> = {}): Ter
     o2Ppm,
   };
   const problems = validateState(state);
-  if (state.soilWaterMm > SOIL_WATER_CAPACITY_MM) {
-    problems.push(`soilWaterMm ${state.soilWaterMm} exceeds the ${SOIL_WATER_CAPACITY_MM} mm capacity`);
-  }
   if (problems.length > 0) throw new RangeError(`Invalid terrarium state: ${problems.join('; ')}`);
   return state;
 }
@@ -1220,9 +1597,17 @@ export function createInitialState(overrides: Partial<TerrariumState> = {}): Ter
 /** Floating-point slack on upper bounds that are reached by exact clamps. */
 const BOUND_TOLERANCE = 1e-9;
 
+/** Water depths for messages: "50", "27.9". */
+const mmLabel = (mm: number): string => (Number.isInteger(mm) ? String(mm) : mm.toFixed(1));
+
 /** Every way a state violates the model's invariants (empty when valid). */
 export function validateState(state: TerrariumState): string[] {
   const problems: string[] = [];
+  if (!isJarTypeId(state.jarType)) {
+    problems.push(`jarType must be one of the known jar types (got ${JSON.stringify(state.jarType)})`);
+    return problems;
+  }
+  const jar = jarType(state.jarType);
   const numeric: Array<keyof TerrariumState> = [
     'simTimeMinutes',
     'dayNightPhase',
@@ -1234,6 +1619,9 @@ export function validateState(state: TerrariumState): string[] {
     'condensedWaterMl',
     'mossBiomassGrams',
     'detritusGrams',
+    'succulentDryGrams',
+    'succulentWaterGrams',
+    'storedAcidUmol',
     'isopodCount',
     'springtailCount',
     'headspaceMl',
@@ -1252,21 +1640,40 @@ export function validateState(state: TerrariumState): string[] {
     'condensedWaterMl',
     'mossBiomassGrams',
     'detritusGrams',
+    'succulentDryGrams',
+    'succulentWaterGrams',
+    'storedAcidUmol',
   ];
   for (const key of nonNegative) {
     if ((state[key] as number) < 0) problems.push(`${key} must be ≥ 0 (got ${state[key]})`);
   }
-  if (state.soilWaterMm > SOIL_WATER_CAPACITY_MM + BOUND_TOLERANCE) {
-    problems.push(`soilWaterMm ${state.soilWaterMm} exceeds the ${SOIL_WATER_CAPACITY_MM} mm the pores hold`);
+  const saturation = jar.saturationMm;
+  if (state.soilWaterMm > saturation + BOUND_TOLERANCE) {
+    problems.push(`soilWaterMm ${state.soilWaterMm} exceeds the ${mmLabel(saturation)} mm the pores hold`);
   }
-  if (state.standingWaterMm > BOUND_TOLERANCE && state.soilWaterMm < SOIL_WATER_CAPACITY_MM - BOUND_TOLERANCE) {
-    problems.push('standing water needs a saturated substrate beneath it (soilWaterMm = 50)');
+  if (state.standingWaterMm > BOUND_TOLERANCE && state.soilWaterMm < saturation - BOUND_TOLERANCE) {
+    problems.push(`standing water needs a saturated substrate beneath it (soilWaterMm = ${mmLabel(saturation)})`);
   }
-  if (state.headspaceMl <= 0 || state.headspaceMl > HEADSPACE_ML + BOUND_TOLERANCE) {
-    problems.push(`headspaceMl must be within (0, ${HEADSPACE_ML}] mL (got ${state.headspaceMl})`);
+  if (state.headspaceMl <= 0 || state.headspaceMl > jar.headspaceMl + BOUND_TOLERANCE) {
+    problems.push(`headspaceMl must be within (0, ${jar.headspaceMl}] mL (got ${state.headspaceMl})`);
   }
-  if (state.standingWaterMm * ML_PER_MM_SOIL_WATER >= HEADSPACE_ML) {
+  if (state.standingWaterMm * ML_PER_MM_SOIL_WATER >= jar.headspaceMl) {
     problems.push('standing water cannot fill the whole jar');
+  }
+  // Each jar grows only its own plant.
+  const plant = jar.plant;
+  if (plant.kind === 'moss') {
+    for (const key of ['succulentDryGrams', 'succulentWaterGrams', 'storedAcidUmol'] as const) {
+      if (state[key] !== 0) problems.push(`${key} must be 0 in a ${jar.name.toLowerCase()} (got ${state[key]})`);
+    }
+  } else {
+    if (state.mossBiomassGrams !== 0) {
+      problems.push(`mossBiomassGrams must be 0 in a ${jar.name.toLowerCase()} (got ${state.mossBiomassGrams})`);
+    }
+    const capacity = succulentWaterCapacityGrams(state.succulentDryGrams, plant);
+    if (state.succulentWaterGrams > capacity * (1 + BOUND_TOLERANCE) + BOUND_TOLERANCE) {
+      problems.push(`succulentWaterGrams ${state.succulentWaterGrams} exceeds the ${capacity} g its leaves hold`);
+    }
   }
   if (state.co2Ppm + state.o2Ppm > 1e6) problems.push('co2Ppm + o2Ppm cannot exceed 1,000,000 ppm');
   if (state.relativeHumidity < 0 || state.relativeHumidity > 100 + BOUND_TOLERANCE) {

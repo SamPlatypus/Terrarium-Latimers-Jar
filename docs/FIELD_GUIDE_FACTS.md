@@ -12,7 +12,10 @@ well-established facts for that reason.
 Rules the guide follows:
 
 - "What it is" states only general facts, for a reader of about ten: no
-  species-specific claims, statistics or invented numbers.
+  species-specific claims, statistics or invented numbers. The one exception
+  is the desert jar's woodlouse (added in 0.6.0), whose species is named,
+  Armadillo officinalis; its rows stay **pending review**, as do all the
+  desert jar's rows.
 - A number (in figures or in words) appears in "What it is" only where the row
   below rates the claim **high**. A unit test enforces this, and checks that
   every "What it is" sentence appears in this file word for word.
@@ -57,7 +60,7 @@ checked yet.
 | Moss is a small plant with no flowers or seeds. | Mosses are small non-flowering plants (bryophytes) that do not make seeds. | high | Botany textbook; botanic garden bryophyte guide | pending review |
 | It spreads by spores, tiny specks as fine as dust that drift to new places. | Mosses reproduce by dust-fine spores carried by air (they also spread from fragments). | high | Botany textbook | pending review |
 | Like other plants, it uses light to turn carbon dioxide gas and water into food, giving off oxygen. | Mosses photosynthesise, taking in CO₂ and water and releasing O₂. | high | Biology textbook | pending review |
-| It has no true roots, so most kinds soak up water all over their leaves and stems. | Mosses have rhizoids, not true roots, and many take up water over their whole surface. (Hedged to "most kinds" because some mosses also conduct water internally.) | high | Botany textbook; bryology reference | checked against sources |
+| It has no true roots, so most kinds soak up water all over their leaves and stems. | Mosses have rhizoids, not true roots, and most kinds take up water over their whole surface. (Not all: some mosses also conduct water inside their stems.) | high | Botany textbook; bryology reference | checked against sources |
 
 ### Leaf litter
 
@@ -120,6 +123,75 @@ checked yet.
 | It is full of tiny air-filled cells, so it squashes to fit a jar’s neck tightly. | Cork tissue is made of small gas-filled cells, which make it compressible and resilient. | high | Materials science reference on cork | pending review |
 | With the cork out, air and moisture can drift in and out of the jar. | An open neck lets gases and water vapour exchange with the room. | high | Physics textbook (diffusion) | pending review |
 
+### Standing water, in the desert jar
+
+The desert jar has no peat and no moss, so two of the card's sentences differ
+there. The other two are the moss jar's, listed above.
+
+| Sentence | Claim | Confidence | Suggested source | Review |
+| --- | --- | --- | --- | --- |
+| This water sits on top because every pore in the sand below is already full. | Water ponds on a saturated substrate. | high | Soil science textbook (infiltration) | pending review |
+| So the roots and leaves of a plant under water can run short of oxygen. | Flooding cuts the oxygen supply to submerged plant parts. | high | Plant physiology textbook (flooding stress) | pending review |
+
+### Air, in the desert jar
+
+One sentence differs; the other two are the moss jar's, listed above.
+
+| Sentence | Claim | Confidence | Suggested source | Review |
+| --- | --- | --- | --- | --- |
+| In a sealed jar, plants like the succulent put back the oxygen that animals and rotting leaves use up. | Photosynthesis, by day in a CAM succulent, replaces the oxygen used by respiration and decomposition. | high | Biology textbook; plant physiology textbook (CAM) | pending review |
+
+### Woodlouse (desert jar)
+
+Armadillo officinalis was chosen because it is a woodlouse of dry, warm
+places that shelters under stones by day and rolls into a ball. A
+day-active desert woodlouse that lives in family burrows (Hemilepistus
+reaumuri) was considered and set aside, because the jar's woodlouse comes out
+at night.
+
+| Sentence | Claim | Confidence | Suggested source | Review |
+| --- | --- | --- | --- | --- |
+| This woodlouse, Armadillo officinalis, lives in dry, rocky places around the Mediterranean Sea. | Armadillo officinalis is a terrestrial isopod of the Mediterranean region, found in dry, warm habitats such as rocky scrub and coasts. | medium | Checklist of the terrestrial isopods of the Mediterranean; species account | pending review |
+| Like a pill bug, it is a crustacean that rolls into a tight ball when disturbed. | A. officinalis is an isopod crustacean (family Armadillidae) that rolls into a ball (conglobation). | high | Invertebrate zoology reference; species account | pending review |
+| It shelters under stones by day and comes out at night, when the air is cooler and damper. | Woodlice, this species included, are mostly active at night and shelter under stones by day, where it is cooler and more humid. | medium | Ecology or behaviour study of terrestrial isopods; species account | pending review |
+| Its shell lets water escape only slowly, so it copes with drier places than most woodlice. | Woodlice of dry habitats, such as A. officinalis, lose water through the cuticle more slowly than woodlice of damp ones. | medium | Peer-reviewed study of water loss in terrestrial isopods | pending review |
+
+### Succulent (desert jar)
+
+| Sentence | Claim | Confidence | Suggested source | Review |
+| --- | --- | --- | --- | --- |
+| A succulent is a plant that stores water in thick, fleshy leaves, so it can last through long droughts. | Succulents store water in fleshy tissue (in rosette succulents, the leaves) and survive drought. | high | Botany textbook; botanic garden guide to succulents | pending review |
+| Like many succulents, it takes in carbon dioxide at night and stores it as an acid until morning. | Many succulents use crassulacean acid metabolism (CAM): their stomata open at night and CO₂ is fixed into malic acid, stored in the cell vacuoles until day. Not every succulent is a CAM plant. | high | Plant physiology textbook (CAM) | pending review |
+| By day it turns the acid into food with its leaf pores shut, so it loses little water. | By day a CAM plant releases the stored CO₂ behind closed stomata and fixes it by photosynthesis, which greatly cuts water loss. | high | Plant physiology textbook (CAM and water-use efficiency) | pending review |
+| Its leaves grow in a tight ring called a rosette. | A rosette is a circular cluster of leaves, as in Echeveria and Haworthia. | high | Botany glossary | pending review |
+
+### Flat stone and burrow (desert jar)
+
+| Sentence | Claim | Confidence | Suggested source | Review |
+| --- | --- | --- | --- | --- |
+| Under a flat stone, the ground stays shaded, so it keeps cooler and damper than the open sand. | Stones shade the ground beneath them and slow evaporation, so the space under them is cooler by day and moister than open ground. | high | Desert ecology textbook; microclimate studies of rock refuges | pending review |
+| Many small desert animals, such as woodlice, scorpions and beetles, hide under stones by day. | Many desert invertebrates, among them scorpions, darkling beetles and some woodlice, shelter under stones by day. | high | Desert ecology textbook; field guide to desert invertebrates | pending review |
+| A burrow is a hole or tunnel that an animal digs to live or shelter in. | Definition of a burrow. | high | Dictionary; ecology glossary | pending review |
+| Lifting a stone lets in light and dry air, so always put it back gently, just as it was. | Turning a stone exposes the animals and the damp ground under it; field codes ask that stones be put back as they were found. | high | Field-study code of conduct (for example a natural history society's guidance on turning stones) | pending review |
+
+### Sand and gravel (desert jar)
+
+| Sentence | Claim | Confidence | Suggested source | Review |
+| --- | --- | --- | --- | --- |
+| Sand is made of tiny grains of rock, and gravel of bigger ones, with gaps called pores between them. | Sand and gravel are rock particles of different sizes (gravel the coarser), with pore space between the grains. | high | Soil science or geology textbook (particle sizes) | pending review |
+| The pores are fairly wide, so water drains through quickly and little of it stays behind. | Sandy material has large pores, drains quickly and has a low water-holding capacity (field capacity). | high | Soil science textbook (soil texture and water) | pending review |
+| A gravel layer on top dries out fast, which helps keep the base of a succulent from rotting. | A mineral top-dressing dries quickly at the surface and is widely recommended to keep succulent stems from staying wet and rotting. | medium | Horticulture extension guidance on growing succulents and cacti | pending review |
+| Below the sand lies a thin layer of mineral soil, made mostly from tiny bits of broken-down rock. | Mineral soil is made mostly of weathered rock particles, with little organic matter. | high | Soil science textbook | pending review |
+
+### Too humid (desert jar)
+
+| Sentence | Claim | Confidence | Suggested source | Review |
+| --- | --- | --- | --- | --- |
+| Humidity compares the water vapour in the air with the most there can be at that temperature. | Relative humidity is the actual vapour pressure as a share of the saturation vapour pressure at the same temperature; the limit is set by temperature, not by the air "holding" vapour. | high | Meteorology textbook | pending review |
+| Desert plants and animals are suited to dry air. | Desert organisms are adapted to low humidity (stored water, slow water loss, activity at night). | high | Desert ecology textbook | pending review |
+| In damp, still air, a succulent’s roots and leaves can rot, and moulds can grow. | Succulents kept in humid, poorly ventilated conditions are prone to rots and fungal disease. | high | Horticulture extension guidance on succulent care | pending review |
+| With its cork in, a desert jar keeps all its water, so the air grows more and more humid. | In a closed container evaporated water cannot escape, so the air approaches saturation. | high | Physics of closed systems | pending review |
+
 ## In this model (real-world second sentences)
 
 | Sentence | Claim | Confidence | Suggested source | Review |
@@ -128,13 +200,18 @@ checked yet.
 | Real flooded litter keeps rotting slowly without oxygen, giving off gases such as methane. | Anaerobic decomposition continues slowly and can produce methane. | high | Soil microbiology textbook; wetland ecology textbook | pending review |
 | Real corks let tiny amounts of gas creep through, very slowly. | Cork stoppers have a small but non-zero gas permeability. | high | Materials science or wine-closure research literature | pending review |
 | In a real jar, its body would slowly rot and feed the soil. | Dead invertebrates are decomposed and their nutrients recycled. | high | Soil ecology textbook | pending review |
+| A real woodlouse slowly loses water through its shell, so it needs damp shelter to rest in. | Terrestrial isopods lose water through the cuticle and their breathing surfaces, and seek humid refuges. | high | Review of woodlouse water balance and behaviour | pending review |
+| A real plant like this breaks down some of its stored starch each night to make the acid. | In CAM plants, starch or sugar is broken down at night to make PEP, the molecule that captures CO₂ as acid. | high | Plant physiology textbook (CAM) | pending review |
+| In a real sealed desert jar, damp air could make the succulent rot. | High humidity in a closed container encourages rot in succulents. | high | Horticulture extension guidance on succulent care | pending review |
 
 The other second sentences restate the model, not the world ("So the
 springtails never grow or have young, and there are always 30", "So each has
 the same share of empty space…", "So the glass cools and warms on the same
 daily rhythm…", "In between, its size stays the same…", "So when soil here is
 waterlogged, its decay simply stops…", "In other words, the pill bugs never
-grow or have young").
+grow or have young", and in the desert jar "The stone takes up no room in the
+air space" and "So the sand drains fast only in that it holds little water
+against gravity").
 
 Standing water's two sentences are both lines of Simplifications: the soil
 never becomes water-repellent (its "What it is" names dry peat as a second
@@ -155,6 +232,13 @@ general statements it makes about the real world along the way.
 | …its decomposers have stopped: oxygen cannot reach them fast enough. | In this model decomposition stops under water; in reality it slows and turns anaerobic, which the card's "In this model" says. | medium | Soil microbiology textbook | pending review |
 | Decomposers are slowly breaking it down, using oxygen and giving off carbon dioxide. | Aerobic decomposition. | high | Soil ecology textbook | pending review |
 | …so vapour condenses on the glass / dries off it. | Condensation on surfaces colder than the air's dew point; evaporation from warmer ones. | high | Physics or meteorology textbook | pending review |
+| Humidity is N %: the vapour is at N % of its limit for this temperature. | Relative humidity is the vapour pressure as a share of the saturation vapour pressure at that temperature. | high | Meteorology textbook | pending review |
+| …and woodlice breathe air. | Terrestrial isopods breathe air. | high | Invertebrate zoology textbook | pending review |
+| …so its leaf pores are open. It is taking in carbon dioxide and storing it as acid… | CAM plants open their stomata at night and store CO₂ as malic acid. | high | Plant physiology textbook (CAM) | pending review |
+| …turning its stored acid into food and giving off oxygen, with its pores almost shut. | By day CAM plants fix the CO₂ released from the acid behind closed stomata, giving off O₂. | high | Plant physiology textbook (CAM) | pending review |
+| …its stored acid is used up, so it opens its pores a little to take carbon dioxide from the air. | Late in the day, once the acid is used up, CAM plants can open their stomata and fix CO₂ from the air directly. | medium | Plant physiology textbook (the phases of CAM) | pending review |
+| …so roots and the life in the sand can breathe. | Air-filled pores supply oxygen to roots and soil organisms. | high | Soil science textbook (soil aeration) | pending review |
+| The cork is in, so the water vapour has nowhere to go. | A closed container keeps its water vapour. | high | Physics of closed systems | pending review |
 
 ## Left out for lack of confidence
 
@@ -183,3 +267,13 @@ disputed, or would need a number we could not stand behind:
   it is very slow.
 - **How many springtails live in a patch of soil.** Counts vary enormously
   between soils and studies.
+- **More about Armadillo officinalis.** How long it lives, how far it roams,
+  its exact range, and other traits reported for it (for example, that it can
+  make a faint sound by rubbing parts of its body together) are left out until
+  they are checked.
+- **Whether a particular succulent uses CAM.** Many succulents do, some do
+  not, and some switch between CAM and ordinary photosynthesis as water
+  allows; the card says "like many succulents" and describes the jar's plant,
+  which the model gives CAM.
+- **How humid is too humid for a real succulent.** The 90 % limit is the
+  model's, and the card always calls it that.

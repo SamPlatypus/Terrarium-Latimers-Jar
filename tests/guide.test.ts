@@ -4,7 +4,9 @@
  * README quotes and the fact sheet, what a tap lands on (since 4b.1, an
  * animal only on or just beside its drawn body, with a near miss offered under
  * "Also here"), the card following one animal through a drowning, the loupe
- * and the guide taking turns, and saves that never carry the guide.
+ * and the guide taking turns, and saves that never carry the guide. Since
+ * 0.6.0, the desert jar's own cards too: its woodlouse, succulent, stone and
+ * burrow, sand and gravel, and "Too humid".
  */
 import { describe, expect, it } from 'vitest';
 import README from '../README.md?raw';
@@ -15,23 +17,32 @@ import { ANNOUNCE_INTERVAL_MS, CategoryAnnouncer } from '../src/guide/announcer'
 import { MAX_ALSO, REFRESH_MS, alsoHere, indexItems, panToClear } from '../src/guide/controller';
 import {
   DROWNED_MODEL,
+  DROWNED_WOODLOUSE_MODEL,
   GUIDE_ENTRIES,
+  GUIDE_ENTRY_IDS,
   GUIDE_ORDER,
+  GUIDE_ORDERS,
   GUIDE_UI,
   cardTitle,
   duration,
   indexLabel,
+  isIsopod,
   liveText,
   modelNote,
   targetKey,
+  whatItIs,
   type GuideEntryId,
   type GuideSnapshot,
   type GuideTarget,
+  type PlaceEntryId,
 } from '../src/guide/entries';
 import {
+  DESERT_LEAF_ON_PX,
+  DESERT_LEAF_REACH_PX,
   NEARBY_SQUARE_PX,
   PILL_BUG_REACH_PX,
   SPRINGTAIL_REACH_PX,
+  STONE_REACH_PX,
   animalTargets,
   highlightFor,
   hitTest,
@@ -41,10 +52,13 @@ import {
 import { nextInspectMode } from '../src/guide/modes';
 import { createFauna, settleFauna, type FaunaWorld } from '../src/render/fauna';
 import { habitatFor, mossSurfaceAt } from '../src/render/habitat';
-import { computeJarLayout, insideJar, isopodMark, springtailMark, type JarLayout, type Rect } from '../src/render/jarCanvas';
+import { computeJarLayout, insideCavity as insideCavityish, insideJar, isopodMark, springtailMark, type JarLayout, type Rect } from '../src/render/jarCanvas';
+import { desertDecorOf, litterLeavesPx, rosetteOutline, shelterOutline } from '../src/render/desertScene';
+import { shelterFor } from '../src/render/habitat';
 import { captureJar, jarValidator, restoreLiveJar, serializeJar } from '../src/save/jarFile';
 import { APP_VERSION, SCHEMA_VERSION } from '../src/save/schema';
 import { ISOPOD_DROWNING_MINUTES, MINUTES_PER_HOUR } from '../src/simulation/constants';
+import { DESERT_JAR, JAR_TYPE_IDS } from '../src/simulation/jarTypes';
 import { environmentAt, type TerrariumState } from '../src/simulation/engine';
 import { freshJar, paramsOf, play, pour, saveText, toggleSeal, type Running } from './save-harness';
 
@@ -81,7 +95,14 @@ const words = (sentence: string): number => sentence.trim().split(/\s+/).length;
 
 const pillBug = (id: number): GuideTarget => ({ entry: 'pillbug', id });
 const springtail = (id: number): GuideTarget => ({ entry: 'springtail', id });
-const place = (entry: Exclude<GuideEntryId, 'pillbug' | 'springtail'>): GuideTarget => ({ entry });
+const woodlouse = (id: number): GuideTarget => ({ entry: 'woodlouse', id });
+const place = (entry: PlaceEntryId): GuideTarget => ({ entry });
+/** A fresh desert jar, as the app starts one: open, in bright light. */
+const desertJar = (overrides: Partial<TerrariumState> = {}): Running => freshJar({ jarType: 'desert', ...overrides });
+/** Every "What it is" sentence a card can show, in any jar, each once. */
+const allWhat = (): string[] => [...new Set(GUIDE_ENTRY_IDS.flatMap((id) => JAR_TYPE_IDS.flatMap((jar) => [...whatItIs(id, jar)])))];
+/** Every "In this model" note a card can show. */
+const allModels = () => [...GUIDE_ENTRY_IDS.map((id) => GUIDE_ENTRIES[id].model), DROWNED_MODEL, DROWNED_WOODLOUSE_MODEL];
 /** Whether a point is in a rectangle, edges included, as the hit test reads one. */
 const inRect = (r: Rect, x: number, y: number): boolean => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
 
@@ -141,7 +162,30 @@ function factConfidence(sentence: string): string | null {
   return null;
 }
 
-/** Every "Right now" a card can show, for a sweep of states. */
+/** Desert jars in the states their cards tell apart (each starts open, in bright light, at 07:00). */
+function desertSweep(): Array<[string, Running]> {
+  const night = desertJar();
+  play(night, 16 * 6, 10, 10); // to 23:00: the woodlouse is out
+  const sealed = desertJar();
+  toggleSeal(sealed);
+  play(sealed, 2 * 24 * 6, 10, 10); // two days sealed: too humid
+  const flooded = desertJar();
+  pour(flooded, 300);
+  play(flooded, 30, 1, 1);
+  const wet = desertJar();
+  pour(wet, 20); // past field capacity: water drains to the bottom
+  return [
+    ['fresh', desertJar()],
+    ['night', night],
+    ['sealed', sealed],
+    ['flooded', flooded],
+    ['wet', wet],
+    ['dry', desertJar({ soilWaterMm: 0.5 })],
+    ['parched', desertJar({ succulentWaterGrams: 1 })],
+  ];
+}
+
+/** Every "Right now" a card can show, for a sweep of states, in both kinds of jar. */
 function everyCase(): Array<{ target: GuideTarget; snapshot: GuideSnapshot; label: string }> {
   const cases: Array<{ target: GuideTarget; snapshot: GuideSnapshot; label: string }> = [];
   const jars: Array<[string, Running]> = [
@@ -153,6 +197,7 @@ function everyCase(): Array<{ target: GuideTarget; snapshot: GuideSnapshot; labe
   const open = freshJar();
   toggleSeal(open);
   jars.push(['open', open]);
+  for (const [name, jar] of desertSweep()) jars.push([`desert ${name}`, jar]);
   for (const [name, jar] of jars) {
     for (const [health, state] of [
       ['active', jar.state],
@@ -162,7 +207,7 @@ function everyCase(): Array<{ target: GuideTarget; snapshot: GuideSnapshot; labe
       ['noon', atHour(jar.state, 12)],
     ] as const) {
       const snapshot = snap(jar, state);
-      for (const item of indexItems(jar.world)) cases.push({ target: item.target, snapshot, label: `${name}/${health}` });
+      for (const item of indexItems(jar.world, jar.state.jarType)) cases.push({ target: item.target, snapshot, label: `${name}/${health}` });
       for (const st of jar.world.springtails) cases.push({ target: springtail(st.id), snapshot, label: `${name}/${health}` });
     }
   }
@@ -170,35 +215,53 @@ function everyCase(): Array<{ target: GuideTarget; snapshot: GuideSnapshot; labe
 }
 
 describe('field guide entries', () => {
-  it('cover everything that can be tapped, each with all three parts', () => {
+  it('cover everything that can be tapped, in each kind of jar, each with all three parts', () => {
     expect([...GUIDE_ORDER].sort()).toEqual(['air', 'cork', 'dew', 'drainage', 'litter', 'moss', 'pillbug', 'soil', 'springtail', 'water']);
-    const jar = freshJar();
-    for (const id of GUIDE_ORDER) {
-      const entry = GUIDE_ENTRIES[id];
-      expect(entry.name.length, id).toBeGreaterThan(0);
-      expect(entry.what.length, id).toBeGreaterThanOrEqual(2);
-      expect(entry.what.length, id).toBeLessThanOrEqual(4);
-      expect(entry.model.sentences.length, id).toBeGreaterThanOrEqual(1);
-      expect(entry.model.sentences.length, id).toBeLessThanOrEqual(2);
-      expect(entry.model.sentences, id).toContain(entry.model.quote);
-      const target: GuideTarget = id === 'pillbug' ? pillBug(0) : id === 'springtail' ? springtail(0) : place(id);
-      expect(liveText(target, snap(jar)).text.length, id).toBeGreaterThan(20);
+    expect(GUIDE_ORDERS.classic).toBe(GUIDE_ORDER);
+    expect([...GUIDE_ORDERS.desert].sort()).toEqual(['air', 'cork', 'dew', 'humid', 'litter', 'sand', 'stone', 'succulent', 'water', 'woodlouse']);
+    expect([...GUIDE_ENTRY_IDS].sort()).toEqual([...new Set([...GUIDE_ORDERS.classic, ...GUIDE_ORDERS.desert])].sort());
+    for (const jarId of JAR_TYPE_IDS) {
+      const jar = jarId === 'desert' ? desertJar() : freshJar();
+      for (const id of GUIDE_ORDERS[jarId]) {
+        const entry = GUIDE_ENTRIES[id];
+        expect(entry.name.length, id).toBeGreaterThan(0);
+        expect(whatItIs(id, jarId).length, id).toBeGreaterThanOrEqual(2);
+        expect(whatItIs(id, jarId).length, id).toBeLessThanOrEqual(4);
+        expect(entry.model.sentences.length, id).toBeGreaterThanOrEqual(1);
+        expect(entry.model.sentences.length, id).toBeLessThanOrEqual(2);
+        expect(entry.model.sentences, id).toContain(entry.model.quote);
+        const target: GuideTarget =
+          id === 'pillbug' ? pillBug(0) : id === 'springtail' ? springtail(0) : id === 'woodlouse' ? woodlouse(0) : place(id);
+        const now = liveText(target, snap(jar));
+        expect(now.text.length, id).toBeGreaterThan(20);
+        expect(now.category, `${jarId} ${id}`).not.toBe('missing');
+      }
+    }
+    // A card from the other kind of jar says so rather than describing the wrong jar.
+    expect(liveText(place('moss'), snap(desertJar())).category).toBe('missing');
+    expect(liveText(place('succulent'), snap(freshJar())).category).toBe('missing');
+  });
+
+  it('gives the desert jar its own words where the moss jar’s would be wrong', () => {
+    expect(whatItIs('water', 'classic')).toBe(GUIDE_ENTRIES.water.what);
+    expect(whatItIs('water', 'desert').join(' ')).not.toMatch(/peat|moss/);
+    expect(whatItIs('air', 'desert').join(' ')).not.toMatch(/moss/);
+    for (const id of GUIDE_ORDERS.desert) {
+      expect(whatItIs(id, 'desert').join(' '), id).not.toMatch(/\b(peat|moss|springtails?)\b/i);
     }
   });
 
   it('"What it is": two to four sentences of at most 20 words each', () => {
-    for (const id of GUIDE_ORDER) {
-      for (const sentence of GUIDE_ENTRIES[id].what) {
-        expect(words(sentence), sentence).toBeLessThanOrEqual(20);
-        expect(sentence, 'one sentence, ending in a full stop').toMatch(/^[A-Z][^.!?]*[.!]$/);
-      }
+    for (const sentence of allWhat()) {
+      expect(words(sentence), sentence).toBeLessThanOrEqual(20);
+      expect(sentence, 'one sentence, ending in a full stop').toMatch(/^[A-Z][^.!?]*[.!]$/);
     }
   });
 
   it('"In this model" quotes a README simplification word for word', () => {
     const bullets = simplifications();
     expect(bullets.length).toBeGreaterThanOrEqual(8);
-    for (const note of [...GUIDE_ORDER.map((id) => GUIDE_ENTRIES[id].model), DROWNED_MODEL]) {
+    for (const note of allModels()) {
       expect(
         bullets.some((bullet) => bullet.includes(normalise(note.quote))),
         note.quote,
@@ -207,34 +270,48 @@ describe('field guide entries', () => {
   });
 
   it('lists every "What it is" sentence in FIELD_GUIDE_FACTS.md, and uses numbers only where it rates the claim high', () => {
-    for (const id of GUIDE_ORDER) {
-      for (const sentence of GUIDE_ENTRIES[id].what) {
-        const confidence = factConfidence(sentence);
-        expect(confidence, sentence).toMatch(/^(high|medium)$/);
-        if (NUMBER.test(sentence)) expect(confidence, sentence).toBe('high');
-      }
+    for (const sentence of allWhat()) {
+      const confidence = factConfidence(sentence);
+      expect(confidence, sentence).toMatch(/^(high|medium)$/);
+      if (NUMBER.test(sentence)) expect(confidence, sentence).toBe('high');
     }
     // The number words the guide uses are caught, the teens included.
     for (const phrase of ['fourteen legs', 'about nine years', 'one-fifth oxygen', 'ten thousand times']) expect(NUMBER.test(phrase), phrase).toBe(true);
   });
 
-  it('no longer says that warm air can "hold more water vapour", anywhere in the guide', () => {
-    const jar = freshJar();
+  it('never says that air "holds" water vapour, anywhere in the guide, in either jar', () => {
     const text = [
-      ...GUIDE_ORDER.flatMap((id) => [GUIDE_ENTRIES[id].name, ...GUIDE_ENTRIES[id].what, ...GUIDE_ENTRIES[id].model.sentences]),
+      ...GUIDE_ENTRY_IDS.flatMap((id) => [GUIDE_ENTRIES[id].name, ...GUIDE_ENTRIES[id].model.sentences]),
+      ...allWhat(),
       ...DROWNED_MODEL.sentences,
+      ...DROWNED_WOODLOUSE_MODEL.sentences,
       ...Object.values(GUIDE_UI),
-      ...indexItems(jar.world).map((item) => item.label),
+      ...indexItems(freshJar().world).map((item) => item.label),
+      ...indexItems(desertJar().world, 'desert').map((item) => item.label),
       ...everyCase().flatMap(({ target, snapshot }) => {
         const now = liveText(target, snapshot);
         return [now.text, now.announcement];
       }),
       ENTRIES_SOURCE, // every string in the module, shown or not
     ].map(normalise);
-    const myth = /\bholds?\s+more\s+(water\s+)?vapou?r\b/i;
-    for (const line of text) expect(line).not.toMatch(myth);
+    // "Holds" (or hold, holding, held) and vapour in one sentence, either way round.
+    const sentences = text.flatMap((line) => line.split(/(?<=[.!?])\s+/));
+    const holds = /\b(hold|holds|holding|held)\b[^.!?]*\bvapou?rs?\b|\bvapou?rs?\b[^.!?]*\b(hold|holds|holding|held)\b/i;
+    for (const sentence of sentences) expect(sentence).not.toMatch(holds);
     expect(text.join(' ').toLowerCase()).not.toContain('hold more water vapour');
+    expect(text.join(' ').toLowerCase()).not.toContain('the air holds');
     expect(GUIDE_ENTRIES.dew.what[0]).toBe('The warmer it is, the more water can stay as vapour: water as an invisible gas.');
+    // The check itself catches the old wording.
+    expect('The air holds 62 % of the water vapour it could.').toMatch(holds);
+    expect('Warm air can hold more water vapour.').toMatch(holds);
+  });
+
+  it('says what humidity is on the dew card: the vapour as a share of its limit at that temperature', () => {
+    for (const jar of [freshJar(), desertJar()]) {
+      const rh = Math.round(jar.state.relativeHumidity);
+      const now = liveText(place('dew'), snap(jar)).text;
+      expect(now).toContain(`Humidity is ${rh} %: the vapour is at ${rh} % of its limit for this temperature.`);
+    }
   });
 
   it('marks the six corrected sentences "checked against sources" in FIELD_GUIDE_FACTS.md, every other row "pending review", and lists no sentence the guide no longer says', () => {
@@ -247,12 +324,20 @@ describe('field guide entries', () => {
     const checked = rows.filter((cells) => cells[4] === 'checked against sources').map((cells) => cells[0]!);
     expect([...checked].sort()).toEqual([...CHECKED_AGAINST_SOURCES].sort());
 
-    // One row per "What it is" sentence the guide says now, and no other.
-    const what = GUIDE_ORDER.flatMap((id) => GUIDE_ENTRIES[id].what);
+    // One row per "What it is" sentence the guide says now, in either jar, and no other.
+    const what = allWhat();
     for (const sentence of CHECKED_AGAINST_SOURCES) expect(what, sentence).toContain(sentence);
     expect(factRows(/^## What it is$/m).map((cells) => cells[0]).sort()).toEqual([...what].sort());
+    // Every desert row is pending review.
+    for (const id of ['woodlouse', 'succulent', 'stone', 'sand', 'humid'] as const) {
+      for (const sentence of GUIDE_ENTRIES[id].what) expect(rows.find((cells) => cells[0] === sentence)?.[4], sentence).toBe('pending review');
+    }
+    // The moss row's claim says "most kinds", as its sentence does.
+    const mossRow = rows.find((cells) => cells[0] === 'It has no true roots, so most kinds soak up water all over their leaves and stems.')!;
+    expect(mossRow[1]).toContain('most kinds take up water');
+    expect(mossRow[1]).not.toMatch(/\bmany take up\b/);
     // Each real-world second sentence of "In this model" is one the guide says now.
-    const model = [...GUIDE_ORDER.flatMap((id) => GUIDE_ENTRIES[id].model.sentences), ...DROWNED_MODEL.sentences];
+    const model = allModels().flatMap((note) => note.sentences);
     const seconds = factRows(/^## In this model \(real-world second sentences\)$/m).map((cells) => cells[0]!);
     expect(seconds.length).toBeGreaterThan(0);
     for (const sentence of seconds) expect(model, sentence).toContain(sentence);
@@ -276,6 +361,27 @@ describe('field guide entries', () => {
     jar.world.isopods[1]!.mode = 'drowned';
     expect(indexLabel(pillBug(1), jar.world)).toBe('Pill bug 2 (drowned)');
     expect(cardTitle(springtail(4))).toBe('Springtail 5');
+  });
+
+  it('the desert jar’s index lists its one woodlouse, unnumbered, and its own parts', () => {
+    const jar = desertJar();
+    expect(DESERT_JAR.animals.isopods).toBe(1);
+    expect(indexItems(jar.world, 'desert').map((item) => item.label)).toEqual([
+      'Woodlouse',
+      'Succulent',
+      'Flat stone and burrow',
+      'Leaf litter',
+      'Standing water',
+      'Sand and gravel',
+      'Dew on the glass',
+      'Air',
+      'Too humid',
+      'Cork',
+    ]);
+    expect(indexItems(jar.world, 'desert')[0]!.target).toEqual(woodlouse(0));
+    jar.world.isopods[0]!.mode = 'drowned';
+    expect(indexLabel(woodlouse(0), jar.world)).toBe('Woodlouse (drowned)');
+    expect(modelNote(woodlouse(0), jar.world)).toBe(DROWNED_WOODLOUSE_MODEL);
   });
 });
 
@@ -384,12 +490,12 @@ describe('"Right now"', () => {
     expect(cases.length).toBeGreaterThan(500);
     for (const { target, snapshot, label } of cases) {
       const live = liveText(target, snapshot);
-      const drowned = target.entry === 'pillbug' && snapshot.world.isopods.some((iso) => iso.id === target.id && iso.mode === 'drowned');
+      const drowned = isIsopod(target) && snapshot.world.isopods.some((iso) => iso.id === target.id && iso.mode === 'drowned');
       const words = [live.text, live.announcement, ...modelNote(target, snapshot.world).sentences, indexLabel(target, snapshot.world)].join(' ');
       expect(words, `${label} ${JSON.stringify(target)}`).not.toMatch(BANNED);
       if (!drowned) expect(words, `${label} ${JSON.stringify(target)}`).not.toMatch(/drowned/i);
     }
-    const fixed = [...GUIDE_ORDER.flatMap((id) => [...GUIDE_ENTRIES[id].what, ...GUIDE_ENTRIES[id].model.sentences]), ...Object.values(GUIDE_UI)].join(' ');
+    const fixed = [...allWhat(), ...GUIDE_ENTRY_IDS.flatMap((id) => GUIDE_ENTRIES[id].model.sentences), ...Object.values(GUIDE_UI)].join(' ');
     expect(fixed).not.toMatch(BANNED);
     expect(fixed).not.toMatch(/drowned/i);
   });
@@ -670,6 +776,272 @@ describe('what a tap lands on', () => {
   });
 });
 
+describe('the desert jar’s cards, right now', () => {
+  /** A desert jar played on to 23:00 on day 1, when its woodlouse is out. */
+  const nightJar = (overrides: Partial<TerrariumState> = {}): Running => {
+    const jar = desertJar(overrides);
+    play(jar, 16 * 6, 10, 10);
+    return jar;
+  };
+
+  it('the woodlouse shelters in its burrow by day, comes out at night, and stays in when the surface is dry', () => {
+    const day = desertJar();
+    play(day, 5 * 6, 10, 10); // noon
+    const sheltering = liveText(woodlouse(0), snap(day));
+    expect(day.world.isopods[0]!.mode).toBe('sheltering');
+    expect(sheltering.category).toBe('sheltering');
+    expect(sheltering.text).toContain('sheltering in its burrow under the stone, because it is daytime');
+    expect(sheltering.announcement).toBe('Woodlouse: in its burrow.');
+
+    const night = nightJar();
+    const out = liveText(woodlouse(0), snap(night));
+    expect(out.category).toBe('out');
+    expect(out.text).toMatch(/on the gravel/);
+    expect(out.announcement).toBe('Woodlouse: out on the surface.');
+
+    const dry = nightJar({ soilWaterMm: 0.5 });
+    const stays = liveText(woodlouse(0), snap(dry));
+    expect(stays.category).toBe('sheltering');
+    expect(stays.text).toContain('because the surface is dry');
+    for (const t of [sheltering, out, stays]) expect(t.text).toMatch(/Oxygen is \d+\.\d % of the air/);
+  });
+
+  it('the woodlouse under water, torpid, in a coma and drowned, in coma-safe words', () => {
+    const jar = desertJar();
+    const iso = jar.world.isopods[0]!;
+    iso.submerged = 20;
+    const under = liveText(woodlouse(0), snap(jar));
+    expect(under.category).toBe('underwater');
+    expect(under.text).toContain('Water has filled its burrow, and woodlice breathe air.');
+    expect(under.text).toContain('a woodlouse can last');
+    iso.submerged = 0;
+    expect(liveText(woodlouse(0), snap(jar, torpid(jar.state))).text).toMatch(/^It has rolled up in its burrow under the stone\./);
+    expect(liveText(woodlouse(0), snap(jar, comatose(jar.state))).text).toMatch(/^It is lying still in its burrow under the stone\. .*can recover/);
+    iso.mode = 'drowned';
+    expect(liveText(woodlouse(0), snap(jar)).category).toBe('drowned');
+  });
+
+  it('the succulent stores carbon dioxide as acid at night and makes food from it by day', () => {
+    const jar = desertJar();
+    const night = liveText(place('succulent'), snap(jar, atHour(jar.state, 23)));
+    expect(night.category).toBe('night');
+    expect(night.text).toMatch(/^It is night, so its leaf pores are open\. It is taking in carbon dioxide and storing it as acid: the store is \d+ % full\./);
+    expect(night.announcement).toBe('Succulent: storing carbon dioxide.');
+    const full = liveText(place('succulent'), snap(jar, { ...atHour(jar.state, 23), storedAcidUmol: 1e6 }));
+    expect(full.category).toBe('night-full');
+    const day = liveText(place('succulent'), snap(jar, atHour(jar.state, 12)));
+    expect(day.category).toBe('day');
+    expect(day.text).toContain('turning its stored acid into food and giving off oxygen');
+    const spent = liveText(place('succulent'), snap(jar, { ...atHour(jar.state, 12), storedAcidUmol: 0 }));
+    expect(spent.category).toBe('day-spent');
+    const parched = liveText(place('succulent'), snap(desertJar({ succulentWaterGrams: 1 })));
+    expect(parched.category).toBe('parched');
+    for (const t of [night, day, parched]) expect(t.text).toMatch(/It has \d\.\d\d g of dry matter, and its leaves are \d+ % full of water\./);
+    const flooded = desertJar();
+    pour(flooded, 400);
+    expect(liveText(place('succulent'), snap(flooded)).category).toBe('submerged');
+  });
+
+  it('the stone and burrow, the sand and gravel, and standing water follow the jar', () => {
+    const fresh = desertJar();
+    expect(liveText(place('stone'), snap(fresh)).text).toBe('The woodlouse is sheltering in the burrow under the stone.');
+    expect(liveText(place('stone'), snap(nightJar())).text).toBe('The burrow under the stone is empty: the woodlouse is out.');
+    const flooded = desertJar();
+    pour(flooded, 300);
+    expect(liveText(place('stone'), snap(flooded)).category).toBe('flooded');
+
+    const sand = (jar: Running): string => liveText(place('sand'), snap(jar)).category;
+    const wet = desertJar();
+    pour(wet, 20);
+    expect([sand(fresh), sand(desertJar({ soilWaterMm: 0.5 })), sand(wet), sand(flooded)]).toEqual(['moist', 'dry', 'draining', 'saturated']);
+    expect(liveText(place('sand'), snap(wet)).text).toMatch(/Extra water has drained to the bottom of the jar: \d+(\.\d)? mL, \d\.\d cm deep\./);
+
+    const water = liveText(place('water'), snap(flooded));
+    expect(water.text).toMatch(/^Water stands \d+\.\d cm deep over the gravel/);
+    expect(water.text).not.toMatch(/moss|soil|pill bug/);
+    expect(liveText(place('litter'), snap(fresh)).category).toBe('rotting');
+  });
+
+  it('"Too humid" warns once a sealed desert jar passes 90 % humidity, and says how to dry it out', () => {
+    const open = desertJar();
+    const fine = liveText(place('humid'), snap(open));
+    expect(fine.category).toBe('fine');
+    expect(fine.text).toMatch(/^Humidity is \d+ %, dry enough for a desert jar, which counts as too humid over 90 %\.$/);
+    const sealed = desertJar();
+    toggleSeal(sealed);
+    play(sealed, 2 * 24 * 6, 10, 10);
+    expect(sealed.state.relativeHumidity).toBeGreaterThan(90);
+    const humid = liveText(place('humid'), snap(sealed));
+    expect(humid.category).toBe('too-humid');
+    expect(humid.text).toContain('Lift the cork to let the jar dry out.');
+    expect(humid.announcement).toBe('Too humid: the air is too humid for a desert jar.');
+  });
+});
+
+describe('what a tap lands on, in the desert jar', () => {
+  const RANK: Readonly<Record<string, number>> = { water: 2, succulent: 3, stone: 4, litter: 5, dew: 6, cork: 7, sand: 8, air: 9, humid: 10 };
+  /** A dry leaf tapped on itself comes straight after standing water: the leaves lie in front of the plant and the stone. */
+  const rankOf = (world: FaunaWorld, target: GuideTarget, onLeaf: boolean): number => {
+    if (target.entry === 'woodlouse') return world.isopods.some((iso) => iso.id === target.id && iso.mode === 'drowned') ? 1 : 0;
+    if (target.entry === 'litter' && onLeaf) return 2.5;
+    return RANK[target.entry]!;
+  };
+  const flooded = (): Running => {
+    const jar = desertJar();
+    pour(jar, 300);
+    play(jar, 30, 1, 1);
+    return jar;
+  };
+  const night = (): Running => {
+    const jar = desertJar();
+    play(jar, 16 * 6, 10, 10);
+    return jar;
+  };
+
+  it('finds something everywhere inside the jar, lists it in priority order, one of each kind, and only off the jar finds nothing', () => {
+    for (const layout of [PHONE, DESKTOP]) {
+      for (const jar of [desertJar(), flooded(), night()]) {
+        for (const sealed of [true, false]) {
+          const sc = { ...scene(jar, layout), sealed };
+          const animals = animalTargets(sc);
+          const leaves = litterLeavesPx(layout, desertDecorOf(DESERT_JAR), jar.state.detritusGrams);
+          const step = layout === PHONE ? 5 : 9;
+          for (let y = 0; y < layout.height; y += step) {
+            for (let x = 0; x < layout.width; x += step) {
+              const hit = hitTest(sc, x, y);
+              const where = `${x},${y}: ${hit.targets.map(targetKey).join(',')}`;
+              if (insideJar(layout, sealed, x, y)) expect(hit.targets.length, where).toBeGreaterThan(0);
+              else if (hit.targets.length === 0) expect(hit.inside, where).toBe(false);
+              const opened = new Set(animals.filter((a) => opens(a, x, y)).map((a) => targetKey(a.target)));
+              const ranked = hit.targets.filter((t) => t.entry !== 'woodlouse' || opened.has(targetKey(t)));
+              const onLeaf =
+                insideCavityish(layout, x, y) &&
+                leaves.some((leaf) => Math.abs(x - leaf.x) <= leaf.rx + DESERT_LEAF_ON_PX && Math.abs(y - leaf.y) <= leaf.ry + DESERT_LEAF_ON_PX);
+              const ranks = ranked.map((t) => rankOf(jar.world, t, onLeaf));
+              expect([...ranks].sort((a, b) => a - b), where).toEqual(ranks);
+              expect(new Set(hit.targets.map((t) => t.entry)).size, where).toBe(hit.targets.length);
+              expect(hit.targets.some((t) => ['pillbug', 'springtail', 'moss', 'soil', 'drainage'].includes(t.entry)), where).toBe(false);
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it('lets every desert card be reached by a tap, the air bringing "Too humid" with it', () => {
+    const seen = new Set<string>();
+    for (const jar of [desertJar(), flooded(), night()]) {
+      const sc = scene(jar);
+      for (let y = 0; y < PHONE.height; y += 3) for (let x = 0; x < PHONE.width; x += 3) for (const t of hitTest(sc, x, y).targets) seen.add(t.entry);
+    }
+    expect([...seen].sort()).toEqual([...GUIDE_ORDERS.desert].sort());
+    const sc = scene(desertJar());
+    const mid = (PHONE.innerLeft + PHONE.innerRight) / 2;
+    expect(hitTest(sc, mid, (PHONE.innerTop + PHONE.surfaceY) / 2).targets.map((t) => t.entry)).toEqual(['air', 'humid']);
+  });
+
+  it('opens the succulent on its leaves, the stone on itself, its burrow and 4 px round it, and the sand below', () => {
+    for (const layout of [PHONE, DESKTOP]) {
+      const jar = desertJar();
+      jar.world.isopods[0]!.mode = 'walking'; // out of the way, so only the parts of the jar are under a tap
+      jar.world.isopods[0]!.x = 1;
+      const sc = scene(jar, layout);
+      const s = layout.scale;
+      const plant = DESERT_JAR.plant;
+      const shelter = shelterFor(DESERT_JAR)!;
+      const xAt = (cm: number): number => layout.innerLeft + cm * s;
+      const yAt = (cm: number): number => layout.surfaceY - cm * s;
+      // The middle of the rosette, and a leaf tip.
+      expect(hitTest(sc, xAt(plant.kind === 'succulent' ? plant.xCm : 0), yAt(0.6)).targets[0]).toEqual(place('succulent'));
+      const outline = rosetteOutline(layout, DESERT_JAR, desertDecorOf(DESERT_JAR), jar.state);
+      expect(outline.length).toBeGreaterThan(4);
+      // The stone's top, just above it, and the burrow under its edge.
+      const stoneMid = (shelter.stoneX0 + shelter.stoneX1) / 2 + 0.6;
+      expect(hitTest(sc, xAt(stoneMid), yAt(shelter.stoneTop / 2)).targets[0]).toEqual(place('stone'));
+      expect(hitTest(sc, xAt(stoneMid), yAt(shelter.stoneTop) - (STONE_REACH_PX - 1)).targets[0]).toEqual(place('stone'));
+      expect(hitTest(sc, xAt(stoneMid), yAt(shelter.stoneTop) - (STONE_REACH_PX + 2)).targets[0]?.entry).not.toBe('stone');
+      const burrowX = (shelter.burrowX0 + shelter.burrowX1) / 2 + 0.4;
+      const inBurrow = hitTest(sc, xAt(burrowX), yAt(shelter.burrowFloor / 2)).targets.map((t) => t.entry);
+      expect(inBurrow[0]).toBe('stone');
+      expect(inBurrow).toContain('sand');
+      expect(insidePolygonish(shelterOutline(layout, shelter), xAt(burrowX), yAt(shelter.burrowFloor / 2))).toBe(true);
+      // Deep in the sand, only the sand.
+      expect(hitTest(sc, xAt(4.75), layout.innerBottom - 20).targets.map((t) => t.entry)).toEqual(['sand']);
+    }
+  });
+
+  it('opens the dry leaves within 8 px of each, and nowhere else on the gravel', () => {
+    const jar = desertJar();
+    jar.world.isopods[0]!.mode = 'walking';
+    jar.world.isopods[0]!.x = 9;
+    const sc = scene(jar);
+    const leaves = litterLeavesPx(PHONE, desertDecorOf(DESERT_JAR), jar.state.detritusGrams);
+    expect(leaves.length).toBeGreaterThan(0);
+    // Clear of the rosette and of the stone and burrow (with the stone's reach), across the whole surface band.
+    const hull = rosetteOutline(PHONE, DESERT_JAR, desertDecorOf(DESERT_JAR), jar.state);
+    const shelter = shelterFor(DESERT_JAR)!;
+    const xAt = (cm: number): number => PHONE.innerLeft + cm * PHONE.scale;
+    const clear = (x: number): boolean =>
+      (x < Math.min(...hull.map(([hx]) => hx)) || x > Math.max(...hull.map(([hx]) => hx))) &&
+      (x < xAt(shelter.burrowX0 - 0.05) - STONE_REACH_PX || x > xAt(shelter.stoneX1) + STONE_REACH_PX);
+    // Every leaf that shows opens on itself, even in front of the stone or the plant, and is offered from 8 px away.
+    for (const leaf of leaves) {
+      expect(hitTest(sc, leaf.x, leaf.y).targets[0], `leaf at ${leaf.x}`).toEqual(place('litter'));
+      expect(hitTest(sc, leaf.x + leaf.rx + DESERT_LEAF_ON_PX - 0.5, leaf.y).targets[0], `leaf at ${leaf.x}`).toEqual(place('litter'));
+      expect(hitTest(sc, leaf.x, leaf.y - (leaf.ry + DESERT_LEAF_REACH_PX - 0.5)).targets.map((t) => t.entry), `leaf at ${leaf.x}`).toContain('litter');
+    }
+    // Gravel with no leaf near it opens the sand and gravel.
+    for (let x = PHONE.innerLeft + 30; x < PHONE.innerRight - 30; x += 2) {
+      const near = leaves.some((leaf) => Math.abs(x - leaf.x) <= leaf.rx + DESERT_LEAF_REACH_PX);
+      const entries = hitTest(sc, x, PHONE.surfaceY + 6).targets.map((t) => t.entry);
+      if (!near && clear(x)) expect(entries[0], `${x}`).toBe('sand');
+    }
+  });
+
+  it('opens the woodlouse within 8 px of its body, in its burrow or out, and offers it from its 44 px square', () => {
+    for (const jar of [desertJar(), night()]) {
+      const sc = scene(jar);
+      const [lou] = animalTargets(sc);
+      expect(lou!.target).toEqual(woodlouse(0));
+      const { x, y, halfW, halfH } = lou!.mark;
+      const w = halfW + PILL_BUG_REACH_PX - 1e-9;
+      const h = halfH + PILL_BUG_REACH_PX - 1e-9;
+      for (const [dx, dy] of [[0, 0], [w, 0], [-w, 0], [0, h], [0, -h], [w, h], [-w, -h]] as const) {
+        expect(hitTest(sc, x + dx, y + dy).targets[0], `${dx},${dy}`).toEqual(woodlouse(0));
+      }
+      expect(lou!.nearby.w).toBeGreaterThanOrEqual(NEARBY_SQUARE_PX);
+      const sq = lou!.nearby.w / 2;
+      if (w < sq - 1) {
+        const hit = hitTest(sc, x + (w + sq) / 2, y).targets;
+        expect(hit[0]?.entry).not.toBe('woodlouse');
+        expect(alsoHere(hit, hit[0]!)[0]).toEqual(woodlouse(0));
+      }
+    }
+  });
+
+  it('rings the succulent, the stone and burrow, the sand and the air where they are drawn', () => {
+    const jar = desertJar();
+    const sc = scene(jar);
+    expect(highlightFor(sc, place('succulent'))).toMatchObject({ kind: 'polygon' });
+    expect(highlightFor(sc, place('stone'))).toMatchObject({ kind: 'polygon' });
+    expect(highlightFor(sc, place('sand'))).toMatchObject({ kind: 'rects' });
+    expect(highlightFor(sc, place('humid'))).toEqual(highlightFor(sc, place('air')));
+    expect(highlightFor(sc, woodlouse(0))).toMatchObject({ kind: 'circle' });
+    expect(highlightFor(sc, place('water'))).toBeNull();
+  });
+});
+
+/** Whether a point is inside a polygon (even–odd), for checks that do not go through the hit test. */
+function insidePolygonish(points: ReadonlyArray<readonly [number, number]>, x: number, y: number): boolean {
+  let inside = false;
+  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+    const [xi, yi] = points[i]!;
+    const [xj, yj] = points[j]!;
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
 describe('a card follows one animal', () => {
   it('stays with the same pill bug through a drowning, and never mixes it up with the other', () => {
     const jar = freshJar();
@@ -763,18 +1135,24 @@ describe('saves never carry the guide', () => {
     expect(keys.filter((key) => /guide|loupe|inspect/i.test(key))).toEqual([]);
   });
 
-  it('loads a save written by version 0.4.0 unchanged, and writes the same jar back', () => {
+  it('loads a save written by version 0.4.0 as a classic jar, and writes the same jar back', () => {
     const doc = JSON.parse(FIXTURE) as Record<string, unknown>;
     expect(doc.appVersion).toBe('0.4.0');
-    expect(doc.schemaVersion).toBe(SCHEMA_VERSION);
+    expect(doc.schemaVersion).toBe(1);
     const read = jarValidator.read(FIXTURE, 'file');
     if (!read.ok) throw new Error(read.detail);
+    expect(read.migrations).toBe(1);
     expect(read.saved.name).toBe('Flooded kitchen jar');
     const again = JSON.parse(serializeJar(captureJar(restoreLiveJar(read.saved.jar)), { name: read.saved.name, createdAt: new Date(String(doc.createdAt)) })) as Record<
       string,
       unknown
     >;
     expect(again.appVersion).toBe(APP_VERSION);
-    expect({ ...again, appVersion: doc.appVersion }).toEqual(doc);
+    expect(again.schemaVersion).toBe(SCHEMA_VERSION);
+    expect(again.jarType).toBe('classic');
+    // Apart from the header the migration added to, the jar is written back exactly.
+    const back: Record<string, unknown> = { ...again, appVersion: doc.appVersion, schemaVersion: doc.schemaVersion };
+    delete back.jarType;
+    expect(back).toEqual(doc);
   });
 });

@@ -17,35 +17,35 @@
  *   1. size, before parsing (1 MB);
  *   2. JSON, with __proto__ / constructor / prototype keys dropped at every level;
  *   3. the header: format "latimers-jar" and a known schemaVersion;
- *   4. migrations, oldest first;
- *   5. a field-by-field copy into freshly built objects, with exact types
+ *   4. migrations, oldest first (a version-1 file is a classic moss jar);
+ *   5. the jar type: one this app knows, whose definition (jarTypes.ts) sets
+ *      the limits for everything after it;
+ *   6. a field-by-field copy into freshly built objects, with exact types
  *      (finite numbers, known enum values, lists of the right length) and the
- *      ranges the engine can produce;
- *   6. cross-checks between the parts: the engine's own invariants, the water
- *      table, the headspace, the fauna census, the drowning clocks and the
- *      conservation ledger.
+ *      ranges the engine can produce in that kind of jar. A field that belongs
+ *      to another kind of jar (moss in a desert jar, a succulent in a moss
+ *      jar) means the file does not match its own jar type;
+ *   7. cross-checks between the parts: the engine's own invariants, the water
+ *      table, the headspace, the fauna census, the drowning clocks, the burrow
+ *      and the conservation ledger.
  *
  * Nothing is ever clamped into range: a value the engine could not have
  * produced rejects the whole file, because nudging it would break
  * conservation. A rejected file changes nothing.
  */
 import {
-  BASELINE_ISOPOD_COUNT,
-  BASELINE_SPRINGTAIL_COUNT,
   CONDENSATE_MAX_ML,
   HEADSPACE_HEIGHT_CM,
-  HEADSPACE_ML,
   ISOPOD_DROWNING_MINUTES,
   JAR_INNER_DIAMETER_CM,
   LIGHT_LEVELS,
-  MAX_STANDING_WATER_MM,
   MINUTES_PER_DAY,
   ML_PER_MM_SOIL_WATER,
-  SOIL_WATER_CAPACITY_MM,
-  SUBSTRATE_DEPTH_CM,
+  UMOL_CH2O_PER_GRAM,
   type LightLevelName,
 } from '../simulation/constants';
 import {
+  FLUX_NAMES,
   HEALTH_STATUSES,
   addedWaterMl,
   boundaryLedger,
@@ -54,13 +54,17 @@ import {
   massLedger,
   phaseOf,
   validateState,
+  zeroFluxes,
   type HealthStatus,
   type MassLedger,
   type StepFluxes,
   type TerrariumState,
 } from '../simulation/engine';
 import { headspaceForStanding, hydrologyOf } from '../simulation/habitat';
+import { JAR_TYPE_IDS, isJarTypeId, jarType, type JarType, type PlantKind } from '../simulation/jarTypes';
+import { shelterFor } from '../render/habitat';
 import {
+  BURROW_MODES,
   FAUNA_SUBSTEP_MINUTES,
   HOP_MAX_BODY_LENGTHS,
   HOP_MIN_BODY_LENGTHS,
@@ -69,6 +73,7 @@ import {
   SPRINGTAIL_HOMES,
   SPRINGTAIL_LENGTH_CM,
   SPRINGTAIL_ZONES,
+  inBurrow,
   restoreFauna,
   snapshotFauna,
   springtailHome,
@@ -112,8 +117,16 @@ export const JAR_FILE_ACCEPT = '.jar.json,.json,application/json';
  * space may trail the geometry by much more (never exceed it).
  */
 export const HEADSPACE_TOLERANCE_ML = 15;
-/** The smallest air space a pour leaves: water standing at its 6 cm limit. */
-export const MIN_HEADSPACE_ML = headspaceForStanding(MAX_STANDING_WATER_MM);
+
+/** The smallest air space a pour leaves in a jar of this type: water standing at its limit (6 cm in the moss jar). */
+export function minHeadspaceMl(jar: JarType): number {
+  return headspaceForStanding(jar.maxStandingWaterMm, jar);
+}
+
+/** Standing water deeper than this would leave less air than any pour can. */
+function maxStandingMm(jar: JarType): number {
+  return jar.maxStandingWaterMm + HEADSPACE_TOLERANCE_ML / ML_PER_MM_SOIL_WATER;
+}
 
 /** Pools, ledger and boundary flux must agree to 1e-9 relative… */
 export const LEDGER_TOLERANCE = 1e-9;
@@ -128,20 +141,20 @@ export const LEDGER_ROUNDING_PER_YEAR = 1e-10;
 const MINUTES_PER_YEAR = 365 * MINUTES_PER_DAY;
 /** Simulated time, fauna time and ledger minutes stay exact integers-or-better below 2⁵³. */
 const MAX_MINUTES = Number.MAX_SAFE_INTEGER;
-/** More moss or litter than this could not fit in a 2 L jar (g). */
+/** More moss, succulent or litter than this could not fit in a 2 L jar (g)… */
 const MAX_ORGANIC_GRAMS = 1000;
+/** …nor could more carbon held as acid than that much organic matter holds (µmol). */
+const MAX_ACID_UMOL = MAX_ORGANIC_GRAMS * UMOL_CH2O_PER_GRAM;
 /** Bounds on the ledger's totals (µmol, mg) and accumulated fluxes (µmol): far beyond anything a jar reaches. */
 const MAX_TOTAL = 1e12;
 const MAX_FLUX = 1e15;
 const MAX_WATER_MOVED_ML = 1e9;
-/** Standing water deeper than this would leave less air than any pour can. */
-const MAX_STANDING_MM = MAX_STANDING_WATER_MM + HEADSPACE_TOLERANCE_ML / ML_PER_MM_SOIL_WATER;
 /** Slack on bounds the engine reaches by exact clamps (as in validateState). */
 const BOUND_SLACK = 1e-9;
 
-// Fauna, in the jar's centimetres (x from the inner left wall, y up from the soil surface).
+// Fauna, in the jar's centimetres (x from the inner left wall, y up from the soil surface,
+// down to the jar floor). Every jar type so far is the same 2 L jar.
 const JAR_WIDTH_CM = JAR_INNER_DIAMETER_CM;
-const LOWEST_CM = -SUBSTRATE_DEPTH_CM;
 const HIGHEST_CM = HEADSPACE_HEIGHT_CM;
 /** The ranges createFauna draws from; both are fixed for an animal's life. */
 const ISOPOD_SPEED = { min: 0.45, max: 0.65 } as const;
@@ -169,6 +182,51 @@ const ZONES_FOR_HOME: Readonly<Record<SpringtailHome, readonly SpringtailZone[]>
   glass: ['glass'],
 };
 const PLACEMENTS = Object.keys(LIGHT_LEVELS) as LightLevelName[];
+
+/**
+ * What a save keeps for each kind of plant, beyond what every jar keeps: its
+ * pools and the boundary totals of its reactions. A jar saves its own plant's
+ * fields only; another plant's fields in a file mean the file does not match
+ * its jar type.
+ */
+const PLANT_POOLS = {
+  moss: ['mossBiomassGrams'],
+  succulent: ['succulentDryGrams', 'succulentWaterGrams', 'storedAcidUmol'],
+} as const satisfies Readonly<Record<PlantKind, readonly (keyof TerrariumState)[]>>;
+
+const PLANT_FLUXES = {
+  moss: ['photosynthesis', 'mossRespiration', 'senescence'],
+  succulent: [
+    'camUptake',
+    'acidFixation',
+    'succulentUptake',
+    'succulentRespiration',
+    'succulentSenescence',
+    'rootUptake',
+    'transpiration',
+  ],
+} as const satisfies Readonly<Record<PlantKind, readonly (keyof StepFluxes)[]>>;
+
+const PLANT_KINDS = Object.keys(PLANT_POOLS) as PlantKind[];
+
+/** Boundary totals that run either way; the rest (reaction extents, run-off, transpiration) only ever grow. */
+const NET_FLUXES: ReadonlySet<keyof StepFluxes> = new Set<keyof StepFluxes>([
+  'evaporation',
+  'condensation',
+  'ventCo2',
+  'ventO2',
+  'ventWater',
+  'addedWater',
+  'rootUptake',
+]);
+
+/** The boundary totals a jar of this type saves, in FLUX_NAMES order: all but another plant's. */
+export function savedFluxNames(jar: JarType): readonly (keyof StepFluxes)[] {
+  const foreign = new Set<keyof StepFluxes>(
+    PLANT_KINDS.filter((kind) => kind !== jar.plant.kind).flatMap((kind) => PLANT_FLUXES[kind]),
+  );
+  return FLUX_NAMES.filter((name) => !foreign.has(name));
+}
 
 export type SealState = 'sealed' | 'open';
 export const SEAL_STATES: readonly SealState[] = ['sealed', 'open'];
@@ -219,7 +277,16 @@ export interface LiveJar {
 
 export type SaveSource = 'file' | 'slot' | 'autosave';
 
-export type SaveProblem = 'tooBig' | 'unreadable' | 'damaged' | 'invalid' | 'notAJar' | 'newer' | 'unknownVersion' | 'missing';
+export type SaveProblem =
+  | 'tooBig'
+  | 'unreadable'
+  | 'damaged'
+  | 'invalid'
+  | 'notAJar'
+  | 'newer'
+  | 'unknownVersion'
+  | 'unknownJarType'
+  | 'missing';
 
 /** Short, friendly messages for people; the technical detail goes to the console. */
 export const SAVE_MESSAGES: Readonly<Record<SaveProblem, string>> = Object.freeze({
@@ -230,6 +297,7 @@ export const SAVE_MESSAGES: Readonly<Record<SaveProblem, string>> = Object.freez
   notAJar: 'This file isn’t a Latimer’s Jar save.',
   newer: 'This jar was made by a newer version of the app. Update the app to open it.',
   unknownVersion: 'This jar file comes from a version of the app this one doesn’t know, so it couldn’t be opened.',
+  unknownJarType: 'This jar file is for a kind of jar this version of the app doesn’t have, so it couldn’t be opened.',
   missing: 'There’s no jar saved there any more.',
 });
 
@@ -304,21 +372,9 @@ function copyLedgerTotals(m: MassLedger): MassLedger {
 
 /** A fresh, mutable copy of a flux total (the running boundary ledger is added to in place). */
 export function copyFluxes(f: StepFluxes): StepFluxes {
-  return {
-    photosynthesis: f.photosynthesis,
-    mossRespiration: f.mossRespiration,
-    senescence: f.senescence,
-    decomposition: f.decomposition,
-    faunaRespiration: f.faunaRespiration,
-    evaporation: f.evaporation,
-    condensation: f.condensation,
-    runoff: f.runoff,
-    ventCo2: f.ventCo2,
-    ventO2: f.ventO2,
-    ventWater: f.ventWater,
-    addedWater: f.addedWater,
-    minutes: f.minutes,
-  };
+  const copy = zeroFluxes();
+  for (const name of FLUX_NAMES) copy[name] = f[name];
+  return copy;
 }
 
 /** Take a save of the running jar: deep copies, so the jar can keep running. */
@@ -360,15 +416,44 @@ export interface SaveMeta {
   readonly createdAt?: Date;
 }
 
+/** The pools a jar of this type saves: the moss jar's are exactly those of every version before jar types. */
+function poolsDocument(s: TerrariumState, kind: PlantKind): Record<string, number> {
+  const shared = {
+    co2Ppm: s.co2Ppm,
+    o2Ppm: s.o2Ppm,
+    relativeHumidity: s.relativeHumidity,
+    soilWaterMm: s.soilWaterMm,
+    condensedWaterMl: s.condensedWaterMl,
+  };
+  return kind === 'moss'
+    ? { ...shared, mossBiomassGrams: s.mossBiomassGrams, detritusGrams: s.detritusGrams }
+    : {
+        ...shared,
+        detritusGrams: s.detritusGrams,
+        succulentDryGrams: s.succulentDryGrams,
+        succulentWaterGrams: s.succulentWaterGrams,
+        storedAcidUmol: s.storedAcidUmol,
+      };
+}
+
+/** The boundary totals a jar of this type saves (see savedFluxNames). */
+function boundaryDocument(f: StepFluxes, jar: JarType): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const name of savedFluxNames(jar)) out[name] = f[name];
+  return out;
+}
+
 /**
  * The document for a jar, built field by field. Gas pools are kept as the
  * engine keeps them — mole fractions of the headspace — because converting to
  * µmol and back is not exact in floating point; JSON keeps every double
- * exactly, so a load continues bit for bit.
+ * exactly, so a load continues bit for bit. The jar type is a header field;
+ * a moss jar's `state` is exactly what every version before jar types wrote.
  */
 export function jarDocument(jar: Jar, meta: SaveMeta): Record<string, unknown> {
   const s = jar.state;
-  const water = hydrologyOf(s.soilWaterMm, s.standingWaterMm);
+  const type = jarType(s.jarType);
+  const water = hydrologyOf(s.soilWaterMm, s.standingWaterMm, type);
   const { reference, boundary } = jar.ledger;
   return {
     format: JAR_FORMAT,
@@ -376,19 +461,12 @@ export function jarDocument(jar: Jar, meta: SaveMeta): Record<string, unknown> {
     appVersion: APP_VERSION,
     createdAt: (meta.createdAt ?? new Date()).toISOString(),
     name: displayName(meta.name),
+    jarType: type.id,
     state: {
       simTimeMinutes: s.simTimeMinutes,
       placement: jar.placement,
       seal: jar.sealed ? 'sealed' : 'open',
-      pools: {
-        co2Ppm: s.co2Ppm,
-        o2Ppm: s.o2Ppm,
-        relativeHumidity: s.relativeHumidity,
-        soilWaterMm: s.soilWaterMm,
-        condensedWaterMl: s.condensedWaterMl,
-        mossBiomassGrams: s.mossBiomassGrams,
-        detritusGrams: s.detritusGrams,
-      },
+      pools: poolsDocument(s, type.plant.kind),
       water: {
         standingWaterMm: s.standingWaterMm,
         // Derived: written so a reader can see them, checked (never trusted) on load.
@@ -399,7 +477,7 @@ export function jarDocument(jar: Jar, meta: SaveMeta): Record<string, unknown> {
       healthMemory: s.healthStatus,
       ledger: {
         reference: copyLedgerTotals(reference),
-        boundary: copyFluxes(boundary),
+        boundary: boundaryDocument(boundary, type),
         pouredMl: jar.ledger.pouredMl,
         syphonedMl: jar.ledger.syphonedMl,
       },
@@ -551,6 +629,27 @@ function timestampAt(obj: RawDocument, key: string, path: string): string {
   return new Date(ms).toISOString();
 }
 
+/**
+ * A field that belongs to another kind of plant (moss pools in a desert jar,
+ * the succulent's in a moss jar) means the file's contents do not match its
+ * jar type: refused, never ignored.
+ */
+function refuseOtherPlants(
+  obj: RawDocument,
+  path: string,
+  jar: JarType,
+  fields: Readonly<Record<PlantKind, readonly string[]>>,
+): void {
+  for (const kind of PLANT_KINDS) {
+    if (kind === jar.plant.kind) continue;
+    for (const key of fields[kind]) {
+      if (own(obj, key) !== undefined) {
+        throw reject(`${path}.${key} belongs to a jar with a ${kind} plant, not a ${jar.name.toLowerCase()} ("${jar.id}")`);
+      }
+    }
+  }
+}
+
 function listAt(obj: RawDocument, key: string, path: string, length: number, what: string): readonly unknown[] {
   const value = required(obj, key, path);
   if (!Array.isArray(value)) throw reject(`${path}.${key} must be a list, not ${describe(value)}`);
@@ -571,38 +670,78 @@ function readDocument(doc: RawDocument): SavedJar {
   const appVersion = sanitizeName(textAt(doc, 'appVersion', path));
   const createdAt = timestampAt(doc, 'createdAt', path);
   const name = displayName(textAt(doc, 'name', path));
-  const jar = readJar(objectAt(doc, 'state', path), `${path}.state`);
+  const type = readJarType(doc, path);
+  const jar = readJar(objectAt(doc, 'state', path), `${path}.state`, type);
   return { name, createdAt, appVersion, jar };
 }
 
-function readJar(s: RawDocument, path: string): Jar {
+/** The kind of jar, which sets the limits for everything else in the file. */
+function readJarType(doc: RawDocument, path: string): JarType {
+  const value = textAt(doc, 'jarType', path);
+  if (!isJarTypeId(value)) {
+    throw reject(`${path}.jarType ${describe(value)} is not a kind of jar this app has (${JAR_TYPE_IDS.join(', ')})`, 'unknownJarType');
+  }
+  return jarType(value);
+}
+
+/** The plant's pools: those of the jar's own plant, and zero for every other. */
+interface PlantPools {
+  readonly mossBiomassGrams: number;
+  readonly succulentDryGrams: number;
+  readonly succulentWaterGrams: number;
+  readonly storedAcidUmol: number;
+}
+
+function readPlantPools(pools: RawDocument, path: string, jar: JarType): PlantPools {
+  if (jar.plant.kind === 'moss') {
+    return {
+      mossBiomassGrams: numberAt(pools, 'mossBiomassGrams', path, 0, MAX_ORGANIC_GRAMS),
+      succulentDryGrams: 0,
+      succulentWaterGrams: 0,
+      storedAcidUmol: 0,
+    };
+  }
+  return {
+    mossBiomassGrams: 0,
+    succulentDryGrams: numberAt(pools, 'succulentDryGrams', path, 0, MAX_ORGANIC_GRAMS),
+    // No more water than the jar holds; validateState then holds it to what the leaves hold.
+    succulentWaterGrams: numberAt(pools, 'succulentWaterGrams', path, 0, jar.jarVolumeL * 1000),
+    storedAcidUmol: numberAt(pools, 'storedAcidUmol', path, 0, MAX_ACID_UMOL),
+  };
+}
+
+function readJar(s: RawDocument, path: string, type: JarType): Jar {
   const simTimeMinutes = numberAt(s, 'simTimeMinutes', path, 0, MAX_MINUTES);
   const placement = oneOf(s, 'placement', path, PLACEMENTS);
   const seal = oneOf(s, 'seal', path, SEAL_STATES);
 
+  // A file whose pools belong to another kind of jar is refused as such, before anything is
+  // measured against this one's limits.
   const poolsPath = `${path}.pools`;
   const pools = objectAt(s, 'pools', path);
+  refuseOtherPlants(pools, poolsPath, type, PLANT_POOLS);
   const co2Ppm = numberAt(pools, 'co2Ppm', poolsPath, 0, 1e6);
   const o2Ppm = numberAt(pools, 'o2Ppm', poolsPath, 0, 1e6);
   const relativeHumidity = numberAt(pools, 'relativeHumidity', poolsPath, 0, 100 + BOUND_SLACK);
-  const soilWaterMm = numberAt(pools, 'soilWaterMm', poolsPath, 0, SOIL_WATER_CAPACITY_MM + BOUND_SLACK);
+  const soilWaterMm = numberAt(pools, 'soilWaterMm', poolsPath, 0, type.saturationMm + BOUND_SLACK);
   const condensedWaterMl = numberAt(pools, 'condensedWaterMl', poolsPath, 0, CONDENSATE_MAX_ML + BOUND_SLACK);
-  const mossBiomassGrams = numberAt(pools, 'mossBiomassGrams', poolsPath, 0, MAX_ORGANIC_GRAMS);
+  const plant = readPlantPools(pools, poolsPath, type);
   const detritusGrams = numberAt(pools, 'detritusGrams', poolsPath, 0, MAX_ORGANIC_GRAMS);
 
   const waterPath = `${path}.water`;
   const water = objectAt(s, 'water', path);
-  const standingWaterMm = numberAt(water, 'standingWaterMm', waterPath, 0, MAX_STANDING_MM);
-  const tableCm = numberAt(water, 'tableCm', waterPath, 0, SUBSTRATE_DEPTH_CM);
+  const standingWaterMm = numberAt(water, 'standingWaterMm', waterPath, 0, maxStandingMm(type));
+  const tableCm = numberAt(water, 'tableCm', waterPath, 0, type.substrateDepthCm);
   const soilPoreSaturation = numberAt(water, 'soilPoreSaturation', waterPath, 0, 1);
 
-  const headspaceMl = numberAt(s, 'headspaceMl', path, MIN_HEADSPACE_ML - HEADSPACE_TOLERANCE_ML, HEADSPACE_ML + BOUND_SLACK);
+  const headspaceMl = numberAt(s, 'headspaceMl', path, minHeadspaceMl(type) - HEADSPACE_TOLERANCE_ML, type.headspaceMl + BOUND_SLACK);
   const healthMemory = oneOf(s, 'healthMemory', path, HEALTH_STATUSES);
-  const ledger = readLedger(objectAt(s, 'ledger', path), `${path}.ledger`);
-  const fauna = readFauna(objectAt(s, 'fauna', path), `${path}.fauna`);
+  const ledger = readLedger(objectAt(s, 'ledger', path), `${path}.ledger`, type);
+  const fauna = readFauna(objectAt(s, 'fauna', path), `${path}.fauna`, type);
 
   // Readings that can be worked out again are, rather than read.
   const state: TerrariumState = {
+    jarType: type.id,
     simTimeMinutes,
     dayNightPhase: phaseOf(simTimeMinutes),
     co2Ppm,
@@ -611,8 +750,11 @@ function readJar(s: RawDocument, path: string): Jar {
     standingWaterMm,
     relativeHumidity,
     condensedWaterMl,
-    mossBiomassGrams,
+    mossBiomassGrams: plant.mossBiomassGrams,
     detritusGrams,
+    succulentDryGrams: plant.succulentDryGrams,
+    succulentWaterGrams: plant.succulentWaterGrams,
+    storedAcidUmol: plant.storedAcidUmol,
     isopodCount: fauna.isopods.filter((iso) => iso.mode !== 'drowned').length,
     springtailCount: fauna.springtails.length,
     headspaceMl,
@@ -623,14 +765,14 @@ function readJar(s: RawDocument, path: string): Jar {
   const problems = validateState(state);
   if (problems.length > 0) throw reject(`${path}: ${problems.join('; ')}`);
 
-  const hydro = hydrologyOf(soilWaterMm, standingWaterMm);
+  const hydro = hydrologyOf(soilWaterMm, standingWaterMm, type);
   if (Math.abs(hydro.tableCm - tableCm) > BOUND_SLACK || Math.abs(hydro.soilSaturation - soilPoreSaturation) > BOUND_SLACK) {
     throw reject(
       `${waterPath}: table ${tableCm} cm and saturation ${soilPoreSaturation} disagree with ${soilWaterMm} mm in the soil and ${standingWaterMm} mm standing (expected ${hydro.tableCm} cm, ${hydro.soilSaturation})`,
     );
   }
 
-  checkHeadspace(headspaceMl, standingWaterMm, seal === 'sealed', path);
+  checkHeadspace(headspaceMl, standingWaterMm, seal === 'sealed', path, type);
   checkLedger(state, ledger, `${path}.ledger`);
 
   return { state, placement, sealed: seal === 'sealed', ledger, fauna };
@@ -642,12 +784,12 @@ function readJar(s: RawDocument, path: string): Jar {
  * water to the room since its air space was last measured, so it may only
  * fall short of the geometry, never exceed it.
  */
-function checkHeadspace(headspaceMl: number, standingWaterMm: number, sealed: boolean, path: string): void {
-  const geometric = headspaceForStanding(standingWaterMm);
+function checkHeadspace(headspaceMl: number, standingWaterMm: number, sealed: boolean, path: string, jar: JarType): void {
+  const geometric = headspaceForStanding(standingWaterMm, jar);
   const excess = headspaceMl - geometric;
   if (excess > HEADSPACE_TOLERANCE_ML || (sealed && excess < -HEADSPACE_TOLERANCE_ML)) {
     throw reject(
-      `${path}.headspaceMl ${headspaceMl} mL does not match the jar: ${HEADSPACE_ML} mL less ${standingWaterMm} mm of standing water leaves ${geometric} mL`,
+      `${path}.headspaceMl ${headspaceMl} mL does not match the jar: ${jar.headspaceMl} mL less ${standingWaterMm} mm of standing water leaves ${geometric} mL`,
     );
   }
 }
@@ -671,7 +813,7 @@ function healthOnLoad(memory: HealthStatus, o2Ppm: number, path: string): Health
   return memory;
 }
 
-function readLedger(o: RawDocument, path: string): JarLedger {
+function readLedger(o: RawDocument, path: string, jar: JarType): JarLedger {
   const refPath = `${path}.reference`;
   const ref = objectAt(o, 'reference', path);
   const total = (key: keyof MassLedger): number => numberAt(ref, key, refPath, Number.MIN_VALUE, MAX_TOTAL);
@@ -684,24 +826,16 @@ function readLedger(o: RawDocument, path: string): JarLedger {
   };
   const bPath = `${path}.boundary`;
   const b = objectAt(o, 'boundary', path);
-  // Reaction extents and run-off only ever accumulate; exchanges can go either way.
-  const gross = (key: keyof StepFluxes): number => numberAt(b, key, bPath, 0, MAX_FLUX);
-  const net = (key: keyof StepFluxes): number => numberAt(b, key, bPath, -MAX_FLUX, MAX_FLUX);
-  const boundary: StepFluxes = {
-    photosynthesis: gross('photosynthesis'),
-    mossRespiration: gross('mossRespiration'),
-    senescence: gross('senescence'),
-    decomposition: gross('decomposition'),
-    faunaRespiration: gross('faunaRespiration'),
-    evaporation: net('evaporation'),
-    condensation: net('condensation'),
-    runoff: gross('runoff'),
-    ventCo2: net('ventCo2'),
-    ventO2: net('ventO2'),
-    ventWater: net('ventWater'),
-    addedWater: net('addedWater'),
-    minutes: numberAt(b, 'minutes', bPath, 0, MAX_MINUTES),
-  };
+  refuseOtherPlants(b, bPath, jar, PLANT_FLUXES);
+  // Reaction extents and run-off only ever accumulate; exchanges can go either way. Another
+  // plant's totals stay at zero.
+  const boundary = zeroFluxes();
+  for (const key of savedFluxNames(jar)) {
+    boundary[key] =
+      key === 'minutes'
+        ? numberAt(b, key, bPath, 0, MAX_MINUTES)
+        : numberAt(b, key, bPath, NET_FLUXES.has(key) ? -MAX_FLUX : 0, MAX_FLUX);
+  }
   return {
     reference,
     boundary,
@@ -740,27 +874,35 @@ function checkLedger(state: TerrariumState, ledger: JarLedger, path: string): vo
   }
 }
 
-function readFauna(o: RawDocument, path: string): FaunaSnapshot {
+function readFauna(o: RawDocument, path: string, jar: JarType): FaunaSnapshot {
   const seed = integerAt(o, 'seed', path, 0, 0xffffffff);
   const rngState = integerAt(o, 'rngState', path, 0, 0xffffffff);
   const clockMinutes = numberAt(o, 'clockMinutes', path, 0, MAX_MINUTES);
-  const isopods = listAt(o, 'isopods', path, BASELINE_ISOPOD_COUNT, 'pill bugs').map((raw, i) =>
-    readIsopod(raw, i, `${path}.isopods[${i}]`),
+  const { animals } = jar;
+  const isopods = listAt(o, 'isopods', path, animals.isopods, animals.isopodNoun.many).map((raw, i) =>
+    readIsopod(raw, i, `${path}.isopods[${i}]`, jar),
   );
-  const springtails = listAt(o, 'springtails', path, BASELINE_SPRINGTAIL_COUNT, 'springtails').map((raw, i) =>
-    readSpringtail(raw, i, `${path}.springtails[${i}]`),
+  const springtails = listAt(o, 'springtails', path, animals.springtails, 'springtails').map((raw, i) =>
+    readSpringtail(raw, i, `${path}.springtails[${i}]`, jar),
   );
   return { seed, rngState, clockMinutes, isopods, springtails };
 }
 
-function readIsopod(raw: unknown, index: number, path: string): Isopod {
+/** What a woodlouse can be doing in this kind of jar: going home to its burrow only where there is one. */
+function isopodModesFor(jar: JarType): readonly IsopodMode[] {
+  return shelterFor(jar) ? [...ISOPOD_MODES, ...BURROW_MODES] : ISOPOD_MODES;
+}
+
+function readIsopod(raw: unknown, index: number, path: string, jar: JarType): Isopod {
+  const noun = jar.animals.isopodNoun.one;
+  const shelter = shelterFor(jar);
   const o = asRecord(raw, path);
   const id = integerAt(o, 'id', path, index, index);
   const x = numberAt(o, 'x', path, 0, JAR_WIDTH_CM);
-  const y = numberAt(o, 'y', path, LOWEST_CM, HIGHEST_CM);
+  const y = numberAt(o, 'y', path, -jar.substrateDepthCm, HIGHEST_CM);
   const facing = oneOf(o, 'facing', path, [1, -1] as const);
   const wall = oneOf(o, 'wall', path, [-1, 0, 1] as const);
-  const mode = oneOf(o, 'mode', path, ISOPOD_MODES);
+  const mode = oneOf(o, 'mode', path, isopodModesFor(jar));
   // A countdown can overshoot zero by up to one sub-step before the next behaviour starts.
   const timer = numberAt(o, 'timer', path, -FAUNA_SUBSTEP_MINUTES, MAX_BEHAVIOUR_MINUTES);
   const curl = numberAt(o, 'curl', path, 0, 1);
@@ -773,28 +915,40 @@ function readIsopod(raw: unknown, index: number, path: string): Isopod {
     ? numberAt(o, 'submerged', path, ISOPOD_DROWNING_MINUTES, ISOPOD_DROWNING_MINUTES + FAUNA_SUBSTEP_MINUTES + BOUND_SLACK)
     : numberAt(o, 'submerged', path, 0, ISOPOD_DROWNING_MINUTES);
   if (!drowned && submerged >= ISOPOD_DROWNING_MINUTES) {
-    throw reject(`${path}: a living pill bug cannot have been under water for ${submerged} minutes (it drowns at ${ISOPOD_DROWNING_MINUTES})`);
+    throw reject(`${path}: a living ${noun} cannot have been under water for ${submerged} minutes (it drowns at ${ISOPOD_DROWNING_MINUTES})`);
   }
   if (drowned && (timer !== 0 || curl !== 0)) {
-    throw reject(`${path}: a drowned pill bug cannot have a running timer (timer ${timer}, curl ${curl})`);
+    throw reject(`${path}: a drowned ${noun} cannot have a running timer (timer ${timer}, curl ${curl})`);
   }
   const onGlass = wall !== 0;
   if (onGlass !== GLASS_MODES.includes(mode)) {
     throw reject(`${path}: mode "${mode}" does not match wall ${wall}`);
   }
-  if (onGlass ? x !== (wall < 0 ? 0 : JAR_WIDTH_CM) : x < ISOPOD_WALL_MARGIN_CM - BOUND_SLACK || x > JAR_WIDTH_CM - ISOPOD_WALL_MARGIN_CM + BOUND_SLACK) {
-    throw reject(`${path}.x ${x} is outside where a pill bug ${onGlass ? 'on the glass' : 'on the ground'} can be`);
+  if (shelter && inBurrow({ mode })) {
+    // In the burrow: between its mouth and the end under the stone, on its floor or above it.
+    if (x < shelter.mouthX - BOUND_SLACK || x > shelter.restX + BOUND_SLACK) {
+      throw reject(`${path}.x ${x} is outside the burrow (${shelter.mouthX} … ${shelter.restX} cm)`);
+    }
+    if (y < shelter.burrowFloor - BOUND_SLACK || y > BOUND_SLACK) {
+      throw reject(`${path}.y ${y} is outside the burrow (${shelter.burrowFloor} … 0 cm)`);
+    }
+  } else if (
+    onGlass
+      ? x !== (wall < 0 ? 0 : JAR_WIDTH_CM)
+      : x < ISOPOD_WALL_MARGIN_CM - BOUND_SLACK || x > JAR_WIDTH_CM - ISOPOD_WALL_MARGIN_CM + BOUND_SLACK
+  ) {
+    throw reject(`${path}.x ${x} is outside where a ${noun} ${onGlass ? 'on the glass' : 'on the ground'} can be`);
   }
   return { id, x, y, facing, wall, mode, timer, curl, speed, gait, submerged };
 }
 
-function readHop(raw: unknown, path: string): Hop | null {
+function readHop(raw: unknown, path: string, lowestCm: number): Hop | null {
   if (raw === null) return null;
   const o = asRecord(raw, path);
   const x0 = numberAt(o, 'x0', path, 0, JAR_WIDTH_CM);
-  const y0 = numberAt(o, 'y0', path, LOWEST_CM, HIGHEST_CM);
+  const y0 = numberAt(o, 'y0', path, lowestCm, HIGHEST_CM);
   const x1 = numberAt(o, 'x1', path, 0, JAR_WIDTH_CM);
-  const y1 = numberAt(o, 'y1', path, LOWEST_CM, HIGHEST_CM);
+  const y1 = numberAt(o, 'y1', path, lowestCm, HIGHEST_CM);
   const apex = numberAt(o, 'apex', path, 0, HOP_MAX_APEX);
   const length = numberAt(o, 'length', path, HOP_LENGTH.min, HOP_LENGTH.max);
   const duration = numberAt(o, 'duration', path, HOP_DURATION_S.min, HOP_DURATION_S.max);
@@ -805,7 +959,8 @@ function readHop(raw: unknown, path: string): Hop | null {
   return { x0, y0, x1, y1, apex, length, duration, elapsed, spin };
 }
 
-function readSpringtail(raw: unknown, index: number, path: string): Springtail {
+function readSpringtail(raw: unknown, index: number, path: string, jar: JarType): Springtail {
+  const lowestCm = -jar.substrateDepthCm;
   const o = asRecord(raw, path);
   const id = integerAt(o, 'id', path, index, index);
   const home = oneOf(o, 'home', path, SPRINGTAIL_HOMES);
@@ -815,11 +970,11 @@ function readSpringtail(raw: unknown, index: number, path: string): Springtail {
   const side = oneOf(o, 'side', path, [-1, 1] as const);
   if (side !== (index % 2 === 0 ? -1 : 1)) throw reject(`${path}.side is the wrong wall for springtail ${index}`);
   const x = numberAt(o, 'x', path, 0, JAR_WIDTH_CM);
-  const y = numberAt(o, 'y', path, LOWEST_CM, HIGHEST_CM);
+  const y = numberAt(o, 'y', path, lowestCm, HIGHEST_CM);
   const heading = numberAt(o, 'heading', path, -MAX_ANGLE_RAD, MAX_ANGLE_RAD);
   const angle = numberAt(o, 'angle', path, -MAX_ANGLE_RAD, MAX_ANGLE_RAD);
   const pause = numberAt(o, 'pause', path, -FAUNA_SUBSTEP_MINUTES, MAX_PAUSE_MINUTES);
-  const hop = readHop(required(o, 'hop', path), `${path}.hop`);
+  const hop = readHop(required(o, 'hop', path), `${path}.hop`, lowestCm);
   const speed = numberAt(o, 'speed', path, SPRINGTAIL_SPEED.min, SPRINGTAIL_SPEED.max);
   const drift = numberAt(o, 'drift', path, -MAX_DRIFT, MAX_DRIFT);
   return { id, home, zone, side, x, y, heading, angle, pause, hop, speed, drift };

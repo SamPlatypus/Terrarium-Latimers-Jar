@@ -3,7 +3,10 @@
  *
  * Lightweight 2D kinematic agents living on the cutaway plane: pill bugs
  * (Armadillidium vulgare) crawling along the litter, and springtails (Folsomia
- * candida) wandering over moss, litter, soil pores and glass. Each agent is a
+ * candida) wandering over moss, litter, soil pores and glass. The desert jar
+ * has one woodlouse (Armadillo officinalis) instead, with a burrow under its
+ * stone: it shelters there by day and whenever the surface is dry, and comes
+ * out to forage at night (see behaveDesertIsopod). Each agent is a
  * point with bounds driven by a handful of behavioural rules and a seeded
  * random generator, so a world is reproducible. The only interactions between
  * agents are cheap: two pill bugs turn back rather than pass through each
@@ -34,7 +37,7 @@
  */
 import { ISOPOD_DROWNING_MINUTES } from '../simulation/constants';
 import type { HealthStatus } from '../simulation/engine';
-import { mossSurfaceAt, type Habitat } from './habitat';
+import { burrowFloorAt, mossSurfaceAt, type Habitat, type HabitatShelter } from './habitat';
 
 /** Fauna never live faster than one simulated minute per real second. */
 export const FAUNA_MAX_MINUTES_PER_SECOND = 1;
@@ -83,7 +86,11 @@ export type IsopodMode =
   | 'climbing'
   | 'clinging'
   | 'descending'
-  | 'drowned';
+  | 'drowned'
+  // A woodlouse with a burrow (desert jar): heading home over the surface, inside it, or on its way out.
+  | 'retreating'
+  | 'sheltering'
+  | 'emerging';
 
 export interface Isopod {
   readonly id: number;
@@ -111,6 +118,7 @@ export interface Isopod {
 export type SpringtailHome = 'surface' | 'soil' | 'glass';
 export type SpringtailZone = SpringtailHome | 'water';
 
+/** What any woodlouse can be doing… */
 export const ISOPOD_MODES: readonly IsopodMode[] = [
   'resting',
   'walking',
@@ -122,6 +130,13 @@ export const ISOPOD_MODES: readonly IsopodMode[] = [
   'descending',
   'drowned',
 ];
+/** …and, in a jar with a burrow, going home, sheltering in it and coming out again. */
+export const BURROW_MODES: readonly IsopodMode[] = ['retreating', 'sheltering', 'emerging'];
+
+/** Whether a woodlouse is inside its burrow (or on its way out of it). */
+export function inBurrow(iso: Pick<Isopod, 'mode'>): boolean {
+  return iso.mode === 'sheltering' || iso.mode === 'emerging';
+}
 export const SPRINGTAIL_HOMES: readonly SpringtailHome[] = ['surface', 'soil', 'glass'];
 export const SPRINGTAIL_ZONES: readonly SpringtailZone[] = ['surface', 'soil', 'glass', 'water'];
 
@@ -311,15 +326,20 @@ export function createFauna(isopodCount: number, springtailCount: number, habita
   const random = mulberry32(rng);
   const isoBounds = isopodBounds(habitat);
   const home = [2.4, 6.9, 4.7, 8.3, 1.2];
+  // In a jar with a burrow, the day starts with everyone sheltering in it.
+  const shelter = habitat.shelter;
   const isopods: Isopod[] = [];
   for (let i = 0; i < isopodCount; i++) {
+    const burrowX = shelter ? Math.max(shelter.mouthX, shelter.restX - i * ISOPOD_LENGTH_CM * 0.7) : 0;
     isopods.push({
       id: i,
-      x: clamp(home[i] ?? isoBounds.x0 + random() * (isoBounds.x1 - isoBounds.x0), isoBounds.x0, isoBounds.x1),
-      y: habitat.litterTop,
-      facing: i % 2 === 0 ? 1 : -1,
+      x: shelter
+        ? burrowX
+        : clamp(home[i] ?? isoBounds.x0 + random() * (isoBounds.x1 - isoBounds.x0), isoBounds.x0, isoBounds.x1),
+      y: shelter ? burrowFloorAt(shelter, burrowX) : habitat.litterTop,
+      facing: shelter ? 1 : i % 2 === 0 ? 1 : -1,
       wall: 0,
-      mode: 'resting',
+      mode: shelter ? 'sheltering' : 'resting',
       timer: 0.5 + random() * 3,
       curl: 0,
       speed: 0.45 + random() * 0.2,
@@ -380,10 +400,12 @@ export function isopodAt(world: FaunaWorld, x: number, y: number, radius: number
 
 /**
  * Tapping a pill bug makes it roll into a sphere for 5–10 fauna minutes — but
- * not while it clings to the glass, struggles under water, or has drowned.
+ * not while it clings to the glass, struggles under water, has drowned, or is
+ * safe in its burrow.
  */
 export function curlIsopod(world: FaunaWorld, iso: Isopod, health: HealthStatus): boolean {
   if (health !== 'optimal' || iso.wall !== 0 || iso.mode === 'drowned' || iso.submerged > 0) return false;
+  if (inBurrow(iso)) return false;
   iso.mode = 'curled';
   iso.curl = 1;
   iso.timer =
@@ -511,6 +533,10 @@ function drown(world: FaunaWorld, iso: Isopod, h: Habitat): void {
 
 function behaveIsopod(world: FaunaWorld, iso: Isopod, env: FaunaEnvironment, dt: number): void {
   const h = env.habitat;
+  if (h.shelter) {
+    behaveDesertIsopod(world, iso, env, dt, h.shelter);
+    return;
+  }
   if (iso.mode === 'drowned') {
     // Sinks slowly and comes to rest on its back on the litter.
     iso.y = approach(iso.y, h.litterTop, 1.5 * dt);
@@ -625,6 +651,226 @@ function behaveIsopod(world: FaunaWorld, iso: Isopod, env: FaunaEnvironment, dt:
     default:
       // Glass modes cannot reach here (wall === 0); treat as resting.
       iso.mode = 'resting';
+      return;
+  }
+}
+
+/**
+ * PROVISIONAL (like every desert-jar threshold; listed under "Desert jar
+ * assumptions" in the README). A woodlouse with a burrow stays out while its
+ * activity is above one half, and shelters once it falls under it.
+ */
+const DESERT_ACTIVE_ABOVE = 0.5;
+/** PROVISIONAL. Fauna minutes a sheltering woodlouse takes to stir and set out, once it is dark and the surface is damp. */
+const SHELTER_STIR_MINUTES = 0.3;
+/** PROVISIONAL. Heading home at dawn, or as the surface dries, a woodlouse walks this much faster than when foraging. */
+const HOMEWARD_HURRY = 1.4;
+
+/** Whether a woodlouse with a burrow wants to be in it: by day, or whenever the surface is dry. */
+export function wantsShelter(light: number, habitat: Pick<Habitat, 'surfaceDry'>): boolean {
+  return isopodActivity(light) < DESERT_ACTIVE_ABOVE || habitat.surfaceDry;
+}
+
+/**
+ * A woodlouse with a burrow (the desert jar's Armadillo officinalis). It
+ * spends the day in the scrape under its stone and comes out at dusk to forage
+ * over the surface and the stone, heading home again at dawn — or as soon as
+ * the surface has dried out. Floods, taps, torpor and drowning work as for the
+ * pill bugs; a flood brings it out of the burrow and up the glass.
+ */
+function behaveDesertIsopod(world: FaunaWorld, iso: Isopod, env: FaunaEnvironment, dt: number, shelter: HabitatShelter): void {
+  const h = env.habitat;
+  if (iso.mode === 'drowned') {
+    iso.y = approach(iso.y, h.litterTop, 1.5 * dt);
+    return;
+  }
+  if (isopodUnderwater(iso, h)) {
+    iso.submerged += dt;
+    if (iso.submerged >= ISOPOD_DROWNING_MINUTES) {
+      drown(world, iso, h);
+      return;
+    }
+  } else {
+    iso.submerged = 0;
+  }
+
+  if (env.health !== 'optimal') {
+    if (inBurrow(iso)) {
+      // Torpid in its burrow: curled up (or limp, in an anoxic coma) where it lies.
+      iso.mode = 'sheltering';
+      iso.y = burrowFloorAt(shelter, iso.x);
+      iso.curl = env.health === 'lethal_anoxia' ? 0 : Math.min(1, iso.curl + dt / 0.3);
+      iso.timer = 0.5;
+      return;
+    }
+    dropToLitter(iso, h);
+    iso.y = mossSurfaceAt(h, iso.x);
+    if (env.health === 'lethal_anoxia') {
+      iso.mode = 'resting';
+      iso.curl = 0;
+      iso.timer = 1;
+      return;
+    }
+    iso.mode = 'curled';
+    iso.curl = Math.min(1, iso.curl + dt / 0.3);
+    iso.timer = 0.5;
+    return;
+  }
+
+  if (iso.wall !== 0) {
+    behaveOnGlass(world, iso, env, dt);
+    return;
+  }
+
+  const r = world.random;
+  const b = isopodBounds(h);
+  const alarmed = h.waterLevel > -FLOOD_ALERT_DEPTH_CM;
+  const activity = isopodActivity(env.light);
+  const homeward = wantsShelter(env.light, h);
+  const ground = (): number => mossSurfaceAt(h, iso.x);
+
+  switch (iso.mode) {
+    case 'sheltering': {
+      iso.y = burrowFloorAt(shelter, iso.x);
+      if (iso.curl > 0) {
+        // Unrolling after a spell of torpor.
+        iso.curl = Math.max(0, iso.curl - dt / UNCURL_MINUTES);
+        return;
+      }
+      if (alarmed) {
+        // Water rising into the burrow: out, and up the glass.
+        iso.mode = 'emerging';
+        iso.facing = -1;
+        return;
+      }
+      if (!homeward) {
+        // Dark and damp: once it has stirred, out it comes from wherever it lies.
+        iso.timer -= dt;
+        if (iso.timer > 0) return;
+        iso.mode = 'emerging';
+        iso.facing = -1;
+        return;
+      }
+      // By day, or on dry sand, it stays in, ready to stir soon after dark: in
+      // time-lapse a long nap, or the creep in, would eat most of the night.
+      iso.timer = Math.min(iso.timer, SHELTER_STIR_MINUTES);
+      if (iso.x < shelter.restX) {
+        // Creep in under the stone.
+        const step = Math.min(shelter.restX - iso.x, iso.speed * 0.7 * dt);
+        iso.x += step;
+        iso.gait += step;
+        iso.facing = 1;
+        iso.y = burrowFloorAt(shelter, iso.x);
+      }
+      return;
+    }
+    case 'emerging': {
+      if (homeward && !alarmed) {
+        iso.mode = 'sheltering';
+        iso.timer = 2 + 6 * r();
+        return;
+      }
+      const step = iso.speed * (alarmed ? 1.2 : 1) * dt;
+      iso.x = Math.max(shelter.mouthX, iso.x - step);
+      iso.gait += step;
+      iso.y = burrowFloorAt(shelter, iso.x);
+      if (iso.x > shelter.mouthX) return;
+      // Out on the surface.
+      iso.y = ground();
+      if (alarmed) {
+        iso.mode = 'fleeing';
+        iso.facing = iso.x - b.x0 <= b.x1 - iso.x ? -1 : 1;
+      } else {
+        iso.mode = 'walking';
+        iso.timer = 1.5 + 4.5 * r();
+        iso.facing = r() < 0.5 ? -1 : 1;
+      }
+      return;
+    }
+    case 'fleeing':
+      flee(world, iso, h, dt, alarmed);
+      return;
+    case 'curled':
+      iso.curl = 1;
+      iso.y = ground();
+      iso.timer -= dt;
+      if (iso.timer <= 0) iso.mode = 'uncurling';
+      return;
+    case 'uncurling':
+      iso.y = ground();
+      iso.curl -= dt / UNCURL_MINUTES;
+      if (iso.curl <= 0) {
+        iso.curl = 0;
+        iso.mode = 'resting';
+        iso.timer = 1 + 2 * r();
+      }
+      return;
+    default:
+      break;
+  }
+
+  // On the surface: resting, walking, or heading home.
+  if (alarmed) {
+    iso.mode = 'fleeing';
+    iso.facing = iso.x - b.x0 <= b.x1 - iso.x ? -1 : 1;
+    return;
+  }
+  if (homeward && iso.mode !== 'retreating') {
+    iso.mode = 'retreating';
+    iso.timer = 0;
+  }
+  switch (iso.mode) {
+    case 'retreating': {
+      const dx = shelter.mouthX - iso.x;
+      iso.facing = dx < 0 ? -1 : 1;
+      const step = Math.min(Math.abs(dx), iso.speed * HOMEWARD_HURRY * dt);
+      iso.x += iso.facing * step;
+      iso.gait += step;
+      iso.y = ground();
+      if (Math.abs(shelter.mouthX - iso.x) < 1e-9) {
+        // Home: down into the scrape.
+        iso.x = shelter.mouthX;
+        iso.mode = 'sheltering';
+        iso.facing = 1;
+        iso.timer = 4 + 8 * r();
+        iso.y = burrowFloorAt(shelter, iso.x);
+      }
+      return;
+    }
+    case 'resting':
+      iso.y = ground();
+      iso.timer -= dt;
+      if (iso.timer > 0) return;
+      if (r() < 0.12 + 0.8 * activity) {
+        iso.mode = 'walking';
+        iso.timer = 1.5 + 4.5 * r();
+        if (iso.x - b.x0 < 0.3) iso.facing = 1;
+        else if (b.x1 - iso.x < 0.3) iso.facing = -1;
+        else if (r() < 0.35) iso.facing = iso.facing === 1 ? -1 : 1;
+      } else {
+        iso.timer = restFor(world, activity, false);
+      }
+      return;
+    case 'walking': {
+      if (r() < 0.05 * dt) iso.facing = iso.facing === 1 ? -1 : 1;
+      const step = iso.speed * (0.85 + 0.3 * activity) * dt;
+      iso.x += iso.facing * step;
+      iso.gait += step;
+      if (iso.x <= b.x0 || iso.x >= b.x1) {
+        iso.x = clamp(iso.x, b.x0, b.x1);
+        iso.facing = iso.x <= b.x0 ? 1 : -1;
+      }
+      iso.y = ground();
+      iso.timer -= dt;
+      if (iso.timer <= 0) {
+        iso.mode = 'resting';
+        iso.timer = restFor(world, activity, false);
+      }
+      return;
+    }
+    default:
+      iso.mode = 'resting';
+      iso.y = ground();
       return;
   }
 }
@@ -904,10 +1150,17 @@ function behaveSpringtail(world: FaunaWorld, st: Springtail, env: FaunaEnvironme
 /** Keep everyone inside their habitat after the moss, the litter or the water changes. */
 export function settleFauna(world: FaunaWorld, habitat: Habitat): void {
   const b = isopodBounds(habitat);
+  const shelter = habitat.shelter;
   for (const iso of world.isopods) {
     if (iso.wall !== 0) continue;
     iso.x = clamp(iso.x, b.x0, b.x1);
-    if (iso.mode !== 'fleeing' && iso.mode !== 'drowned') iso.y = habitat.litterTop;
+    if (shelter) {
+      // In the desert jar: on the burrow floor, or on the gravel and the stone.
+      if (inBurrow(iso)) iso.y = burrowFloorAt(shelter, iso.x);
+      else if (iso.mode !== 'fleeing' && iso.mode !== 'drowned') iso.y = mossSurfaceAt(habitat, iso.x);
+    } else if (iso.mode !== 'fleeing' && iso.mode !== 'drowned') {
+      iso.y = habitat.litterTop;
+    }
   }
   for (const st of world.springtails) {
     if (st.hop) continue;

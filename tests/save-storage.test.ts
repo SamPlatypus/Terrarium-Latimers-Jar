@@ -7,6 +7,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { clockOf } from '../src/simulation/engine';
 import { SAVE_MESSAGES, captureJar, jarValidator, serializeJar, type LiveJar } from '../src/save/jarFile';
+import { SCHEMA_VERSION } from '../src/save/schema';
 import {
   AUTOSAVE_INTERVAL_MS,
   SAVE_KEYS,
@@ -137,7 +138,7 @@ describe('launch', () => {
     const tampered = saveDoc(grownJar());
     tampered.state.pools.co2Ppm = -5;
     const newer = saveDoc(grownJar());
-    newer.schemaVersion = 2;
+    newer.schemaVersion = SCHEMA_VERSION + 1;
     const corrupt = [
       'not json {',
       '',
@@ -383,7 +384,7 @@ describe('export and import', () => {
     if (!file.ok) return;
     expect(file.fileName).toBe('sams-cafe-jar.jar.json');
     expect(file.name).toBe('Sam’s Café jar!');
-    expect(file.text).toMatch(/^\{\n {2}"format": "latimers-jar",\n {2}"schemaVersion": 1,/);
+    expect(file.text).toMatch(/^\{\n {2}"format": "latimers-jar",\n {2}"schemaVersion": 2,/);
     expect(exporter.calls).toEqual([]);
 
     const importer = new FakeHost(freshJar(), 'Other');

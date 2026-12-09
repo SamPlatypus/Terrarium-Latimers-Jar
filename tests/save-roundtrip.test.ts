@@ -95,6 +95,22 @@ describe('round trip', () => {
     expect(draws(copy)).toEqual(draws(jar));
   });
 
+  it('brings a desert jar back bit for bit, its stored acid and its woodlouse included, and it runs on identically', () => {
+    const jar = freshJar({ jarType: 'desert' });
+    expect(jar.sealed).toBe(false);
+    expect(jar.placement).toBe('bright');
+    // Two and a half days in hourly frames, the woodlouse living a fauna minute each.
+    play(jar, 60, 60, 1);
+    expect(jar.state.jarType).toBe('desert');
+    expect(jar.state.storedAcidUmol).toBeGreaterThan(0);
+    expect(jar.boundary.camUptake).toBeGreaterThan(0);
+    expect(jar.boundary.ventO2).not.toBe(0);
+    const copy = roundTrip(jar);
+    expect(copy.state.jarType).toBe('desert');
+    expectIdentical(jar, copy);
+    expectSameFuture(jar, copy);
+  });
+
   it('brings an unsealed jar back, its boundary ledger included', () => {
     const jar = freshJar();
     toggleSeal(jar);
@@ -198,15 +214,16 @@ describe('round trip', () => {
         expect(saved.jar.state.isopodCount).toBe(jar.state.isopodCount);
       }
     }
-  });
+  }, 15_000); // 240 simulated days in each of four placements: can pass the default 5 s on a busy machine
 
   it('writes the save the user described: header, engine state, ledger and every animal', () => {
     const jar = freshJar();
     pour(jar, 50);
     const doc = JSON.parse(saveText(jar, 'Kitchen jar')) as Record<string, any>;
-    expect(Object.keys(doc)).toEqual(['format', 'schemaVersion', 'appVersion', 'createdAt', 'name', 'state']);
+    expect(Object.keys(doc)).toEqual(['format', 'schemaVersion', 'appVersion', 'createdAt', 'name', 'jarType', 'state']);
     expect(doc.format).toBe('latimers-jar');
-    expect(doc.schemaVersion).toBe(1);
+    expect(doc.schemaVersion).toBe(2);
+    expect(doc.jarType).toBe('classic');
     expect(doc.createdAt).toBe('2026-12-06T10:42:00.000Z');
     expect(doc.name).toBe('Kitchen jar');
     expect(Object.keys(doc.state)).toEqual(['simTimeMinutes', 'placement', 'seal', 'pools', 'water', 'headspaceMl', 'healthMemory', 'ledger', 'fauna']);

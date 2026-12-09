@@ -19,6 +19,7 @@ import {
 } from '../simulation/constants';
 import type { TerrariumState } from '../simulation/engine';
 import { hydrologyOf } from '../simulation/habitat';
+import { jarType, type JarTypeId } from '../simulation/jarTypes';
 
 // ─── Ring buffer ─────────────────────────────────────────────────────────────
 
@@ -83,6 +84,8 @@ export type WindowId = '24h' | '7d';
 export interface ReferenceLine {
   readonly value: number;
   readonly label: string;
+  /** The kinds of jar it applies to; every kind if left out. */
+  readonly jars?: readonly JarTypeId[];
 }
 
 export interface MetricDef {
@@ -107,7 +110,8 @@ export const METRICS: readonly MetricDef[] = [
     format: (v) => integer.format(v),
     references: [
       { value: 400, label: 'outdoor 400' },
-      { value: CO2_COMPENSATION_PPM, label: `compensation ${CO2_COMPENSATION_PPM}` },
+      // The moss's compensation point: a CAM succulent draws CO₂ far lower at night.
+      { value: CO2_COMPENSATION_PPM, label: `compensation ${CO2_COMPENSATION_PPM}`, jars: ['classic'] },
     ],
     minSpan: 40,
   },
@@ -143,9 +147,12 @@ export const METRICS: readonly MetricDef[] = [
     label: 'Water table',
     unit: 'cm',
     // Free-water level against the soil surface: negative in the substrate, positive standing.
-    read: (s) => hydrologyOf(s.soilWaterMm, s.standingWaterMm).levelCm,
+    read: (s) => hydrologyOf(s.soilWaterMm, s.standingWaterMm, jarType(s.jarType)).levelCm,
     format: (v) => (Math.abs(v) < 0.05 ? '0.0' : `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(1)}`),
-    references: [{ value: 0, label: 'soil surface' }],
+    references: [
+      { value: 0, label: 'soil surface', jars: ['classic'] },
+      { value: 0, label: 'gravel surface', jars: ['desert'] },
+    ],
     minSpan: 0.5,
   },
 ];
@@ -533,7 +540,11 @@ export function createTrendsPanel(history: TelemetryHistory): TrendsPanel {
     }
 
     // Threshold references: dashed (they are thresholds, not grid), labelled in ink.
-    const refs = placeReferences(metric.references, lo, hi);
+    const refs = placeReferences(
+      metric.references.filter((ref) => ref.jars === undefined || ref.jars.includes(state.jarType)),
+      lo,
+      hi,
+    );
     ctx.font = '10px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
     ctx.textBaseline = 'middle';
     for (const ref of refs.inside) {

@@ -7,8 +7,10 @@
  *    Telemetry toggle;
  *  - the playback pill: play/pause, the clock and the speed;
  *  - the drawer: health, trend sparklines, pools, water (pour, syphon and
- *    the water table), light, jar controls (unseal, step, reset), saves
+ *    the water table), light, jar controls (unseal, step, new jar), saves
  *    (built by savesPanel.ts) and the conservation ledger;
+ * What the drawer shows follows the kind of jar: the moss jar's moss, the
+ * desert jar's succulent, its stored acid and its "too humid" status.
  *  - a scrim that closes the drawer when tapped.
  * The HUD owns no simulation state: it renders a view model and reports intent.
  */
@@ -17,17 +19,17 @@ import {
   HYPOXIC_TORPOR_ENTER_O2_PPM,
   LETHAL_ANOXIA_ENTER_O2_PPM,
   LIGHT_LEVELS,
-  MAX_STANDING_WATER_MM,
   MOLAR_MASS_H2O,
   POUR_INCREMENT_ML,
-  SOIL_ANOXIA_ONSET_SATURATION,
   SOIL_WATER_CAPACITY_MM,
   WILTING_POINT_MM,
   type LightLevelName,
 } from '../simulation/constants';
 import { hydrologyOf, type Hydrology } from '../simulation/habitat';
+import { CLASSIC_JAR, DESERT_JAR, isTooHumid, jarType, type JarType, type JarTypeId } from '../simulation/jarTypes';
 import {
   clockOf,
+  succulentHydration,
   type Environment,
   type HealthStatus,
   type LedgerDrift,
@@ -66,7 +68,7 @@ export interface HudView {
   /** Whether another pour fits, and whether there is free water to syphon. */
   readonly canPour: boolean;
   readonly canSyphon: boolean;
-  /** Top of the tallest moss cushion (cm), to say when the carpet is under water. */
+  /** Top of the tallest moss cushion, or of the succulent (cm), to say when the plant is under water. */
   readonly canopyTopCm: number;
 }
 
@@ -74,7 +76,8 @@ export interface HudCallbacks {
   onTogglePlay(): void;
   onSpeedChange(speedId: string): void;
   onStepHour(): void;
-  onReset(): void;
+  /** "New jar": open the picker of jar types. */
+  onNewJar(): void;
   onLightChange(light: LightLevelName): void;
   onToggleSeal(): void;
   onPour(): void;
@@ -190,12 +193,13 @@ function count(n: number, one: string, many: string): string {
 }
 
 export function healthCopy(state: TerrariumState, drowned = 0): { title: string; detail: string } {
+  const noun = jarType(state.jarType).animals.isopodNoun;
   const living = [
-    state.isopodCount > 0 ? count(state.isopodCount, 'pill bug', 'pill bugs') : '',
+    state.isopodCount > 0 ? count(state.isopodCount, noun.one, noun.many) : '',
     state.springtailCount > 0 ? count(state.springtailCount, 'springtail', 'springtails') : '',
   ].filter(Boolean);
   const fauna = living.length > 0 ? living.join(' and ') : 'No animals';
-  const lost = drowned > 0 ? ` ${drowned === 1 ? 'A pill bug has' : `${drowned} pill bugs have`} drowned.` : '';
+  const lost = drowned > 0 ? ` ${drowned === 1 ? `A ${noun.one} has` : `${drowned} ${noun.many} have`} drowned.` : '';
   const status: HealthStatus = state.healthStatus;
   switch (status) {
     case 'optimal':
@@ -224,9 +228,10 @@ export function formatWaterLevel(water: Hydrology): string {
   return `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(1)}`;
 }
 
-/** Where the free water is, in words. */
-export function describeWater(water: Hydrology, canopyTopCm = Infinity): string {
+/** Where the free water is, in words. `plantTopCm` is the top of the moss (or the succulent). */
+export function describeWater(water: Hydrology, plantTopCm = Infinity, jar: JarType = CLASSIC_JAR): string {
   if (water.freeMl < TRACE_FREE_WATER_ML) return 'none: all held at field capacity';
+  const moss = jar.plant.kind === 'moss';
   switch (water.stratum) {
     case 'none':
       return 'none: all held at field capacity';
@@ -237,13 +242,23 @@ export function describeWater(water: Hydrology, canopyTopCm = Infinity): string 
       return 'up to the charcoal';
     case 'soil':
       return 'rising through the soil';
+    case 'mineral':
+      return 'pooled in the mineral soil';
+    case 'sand':
+      return 'rising through the sand';
+    case 'gravel':
+      return 'up into the gravel';
     case 'surface':
-      return water.standingCm > canopyTopCm ? 'over the top of the moss' : 'standing on the soil';
+      if (water.standingCm > plantTopCm) return moss ? 'over the top of the moss' : 'over the top of the succulent';
+      return moss ? 'standing on the soil' : 'standing on the gravel';
   }
 }
 
+/** The desert jar's plain status when its air is too humid. Nothing rots in the model: it is a warning only. */
+export const TOO_HUMID_STATUS = 'Too humid for a desert jar';
+
 const LIGHT_OPTIONS: ReadonlyArray<{ id: LightLevelName; label: string; description: string }> = [
-  { id: 'dark', label: 'Dark', description: 'Dark closet: no light reaches the moss' },
+  { id: 'dark', label: 'Dark', description: 'Dark closet: no light reaches the jar' },
   { id: 'dim', label: 'Dim', description: `Dim corner: ${LIGHT_LEVELS.dim * 100} % of window light` },
   { id: 'window', label: 'Window', description: 'Bright indirect window light (150 µmol m⁻² s⁻¹ at noon)' },
   { id: 'bright', label: 'Bright', description: `Grow light: ${LIGHT_LEVELS.bright * 100} % of window light` },
@@ -254,15 +269,17 @@ const LIGHT_OPTIONS: ReadonlyArray<{ id: LightLevelName; label: string; descript
 interface Readout {
   readonly root: HTMLElement;
   set(value: string, note?: string): void;
+  setLabel(label: string): void;
 }
 
 function readout(label: string, unit: string, extra?: HTMLElement): Readout {
   const num = el('span', { class: 'readout-num' }, '–');
   const note = el('span', { class: 'readout-note' });
+  const name = el('span', { class: 'readout-label' }, label);
   const root = el(
     'div',
     { class: 'readout' },
-    el('span', { class: 'readout-label' }, label),
+    name,
     el('span', { class: 'readout-value' }, num, unit ? el('span', { class: 'readout-unit' }, unit) : null),
     note,
     extra ?? null,
@@ -273,6 +290,9 @@ function readout(label: string, unit: string, extra?: HTMLElement): Readout {
       setText(num, value);
       setText(note, noteText);
       note.hidden = noteText === '';
+    },
+    setLabel(text) {
+      setText(name, text);
     },
   };
 }
@@ -419,6 +439,11 @@ export function createHud(regions: HudRegions, callbacks: HudCallbacks, history:
   speedSelect.addEventListener('change', () => callbacks.onSpeedChange(speedSelect.value));
   const openChip = el('span', { class: 'pill-chip', hidden: true, title: 'The cork is out: the jar trades air with the room' }, 'Open');
   const floodChip = el('span', { class: 'pill-flag', id: 'flood-chip', hidden: true, title: 'Water stands over the soil' }, 'Flooded');
+  const humidChip = el(
+    'span',
+    { class: 'pill-flag pill-flag-humid', id: 'humid-chip', hidden: true, title: TOO_HUMID_STATUS },
+    'Too humid',
+  );
   const pill = el(
     'div',
     { class: 'pill', role: 'group', 'aria-label': 'Playback' },
@@ -427,6 +452,7 @@ export function createHud(regions: HudRegions, callbacks: HudCallbacks, history:
     speedSelect,
     openChip,
     floodChip,
+    humidChip,
   );
   regions.pill.replaceChildren(pill);
   let playKey = '';
@@ -455,9 +481,24 @@ export function createHud(regions: HudRegions, callbacks: HudCallbacks, history:
     { at: WILTING_POINT_MM / SOIL_WATER_CAPACITY_MM, title: `Wilting point ${WILTING_POINT_MM} mm` },
     { at: FIELD_CAPACITY_MM / SOIL_WATER_CAPACITY_MM, title: `Field capacity ${FIELD_CAPACITY_MM} mm` },
   ]);
-  const soil = readout('Soil water', 'mm', soilGauge.root);
+  const desertGauge = gauge(`Water in the sand and gravel, 0–${formatFixed(DESERT_JAR.saturationMm, 1)} mm`, [
+    {
+      at: (DESERT_JAR.surfaceDryBelowMm ?? 0) / DESERT_JAR.saturationMm,
+      title: `Surface dry below ${formatFixed(DESERT_JAR.surfaceDryBelowMm ?? 0, 1)} mm`,
+    },
+    { at: DESERT_JAR.fieldCapacityMm / DESERT_JAR.saturationMm, title: `Field capacity ${formatFixed(DESERT_JAR.fieldCapacityMm, 1)} mm` },
+  ]);
+  const gauges = el('span', { class: 'gauge-set' }, soilGauge.root, desertGauge.root);
+  const soil = readout('Soil water', 'mm', gauges);
   const moss = readout('Moss', 'g fresh');
+  const succulent = readout('Succulent', 'g dry');
+  succulent.root.title = 'Dry matter of the rosette';
+  const leafWater = readout('Leaf water', '% full');
+  leafWater.root.title = 'How full the water store in the succulent’s leaves is';
+  const acid = readout('Stored acid', 'µmol CO₂');
+  acid.root.title = 'CO₂ the succulent took in at night and holds as acid, to use by day';
   const detritus = readout('Detritus', 'g dry');
+  const humidNote = el('p', { class: 'jar-status', id: 'humid-status', role: 'status', hidden: true });
   const waterTable = readout('Water table', 'cm');
   waterTable.root.title = 'Height of the free water above (+) or below (−) the soil surface';
   const freeWater = readout('Free water', 'mL');
@@ -499,11 +540,11 @@ export function createHud(regions: HudRegions, callbacks: HudCallbacks, history:
   stepButton.addEventListener('click', () => callbacks.onStepHour());
   const resetButton = el(
     'button',
-    { type: 'button', id: 'reset-jar', class: 'btn', title: 'Start again from a freshly sealed jar' },
+    { type: 'button', id: 'reset-jar', class: 'btn', title: 'Start a new jar: choose its kind', 'aria-haspopup': 'dialog' },
     icon(ICONS.reset, 'btn-icon'),
-    el('span', { class: 'btn-label' }, 'Reset jar'),
+    el('span', { class: 'btn-label' }, 'New jar'),
   );
-  resetButton.addEventListener('click', () => callbacks.onReset());
+  resetButton.addEventListener('click', () => callbacks.onNewJar());
   const speedNote = el('p', { class: 'speed-note', hidden: true });
 
   const carbon = readout('Carbon', 'µmol');
@@ -528,8 +569,9 @@ export function createHud(regions: HudRegions, callbacks: HudCallbacks, history:
       'div',
       { class: 'drawer-body' },
       health,
+      humidNote,
       trends.root,
-      group('Pools', 3, [soil.root, moss.root, detritus.root]),
+      group('Pools', 3, [soil.root, moss.root, succulent.root, leafWater.root, acid.root, detritus.root]),
       group(
         'Water',
         3,
@@ -557,6 +599,34 @@ export function createHud(regions: HudRegions, callbacks: HudCallbacks, history:
   regions.scrim.addEventListener('click', () => callbacks.onToggleDrawer());
 
   let drawerOpen = false;
+  let shownJar: JarTypeId | null = null;
+
+  /** Show the readouts and words for this kind of jar. */
+  function showJar(jar: JarType): void {
+    if (jar.id === shownJar) return;
+    shownJar = jar.id;
+    const desert = jar.plant.kind === 'succulent';
+    soil.setLabel(desert ? 'Sand water' : 'Soil water');
+    soilGauge.root.hidden = desert;
+    desertGauge.root.hidden = !desert;
+    moss.root.hidden = desert;
+    succulent.root.hidden = !desert;
+    leafWater.root.hidden = !desert;
+    acid.root.hidden = !desert;
+    pores.setLabel(desert ? 'Sand pores' : 'Soil pores');
+    const surface = desert ? 'the gravel' : 'the moss';
+    setAttr(pourButton, 'title', `Lift the cork and pour ${POUR_INCREMENT_ML} mL onto ${surface}`);
+    setAttr(floodChip, 'title', desert ? 'Water stands over the gravel' : 'Water stands over the soil');
+    waterTable.root.title = `Height of the free water above (+) or below (−) the ${desert ? 'gravel' : 'soil'} surface`;
+    freeWater.root.title = `Water beyond field capacity: the water table plus anything standing on the ${desert ? 'gravel' : 'soil'}`;
+    gasSum.setLabel(desert ? 'CO₂ + O₂ + acid' : 'CO₂ + O₂');
+    gasSum.root.title = desert
+      ? 'CO₂ and O₂ in the air, with the CO₂ the succulent holds as acid: photosynthesis and respiration trade them one for one'
+      : '';
+    water.root.title = desert
+      ? 'Liquid, vapour, dew, the water in the succulent’s leaves and the hydrogen bound in biomass, as grams of H₂O'
+      : 'Liquid, vapour, dew, moss tissue water and the hydrogen bound in biomass, as grams of H₂O';
+  }
 
   return {
     trends,
@@ -584,8 +654,20 @@ export function createHud(regions: HudRegions, callbacks: HudCallbacks, history:
       }
       if (speedSelect.value !== view.speed.id) speedSelect.value = view.speed.id;
       openChip.hidden = view.sealed;
-      const hydro = hydrologyOf(state.soilWaterMm, state.standingWaterMm);
+      const jar = jarType(state.jarType);
+      showJar(jar);
+      const desert = jar.plant.kind === 'succulent';
+      const hydro = hydrologyOf(state.soilWaterMm, state.standingWaterMm, jar);
       floodChip.hidden = hydro.standingCm <= 0;
+      const tooHumid = isTooHumid(jar, state.relativeHumidity);
+      humidChip.hidden = !tooHumid;
+      humidNote.hidden = !tooHumid;
+      if (tooHumid) {
+        setText(
+          humidNote,
+          `${TOO_HUMID_STATUS}: humidity is ${integer.format(state.relativeHumidity)} %.${view.sealed ? ' Lift the cork to let it dry out.' : ''}`,
+        );
+      }
       if (statusDot.dataset.status !== state.healthStatus) statusDot.dataset.status = state.healthStatus;
 
       // Health.
@@ -595,38 +677,61 @@ export function createHud(regions: HudRegions, callbacks: HudCallbacks, history:
       setText(healthDetail, copy.detail);
 
       // Pools.
+      const onset = jar.decomposers.anoxiaOnsetSaturation;
+      const dryBelow = desert ? (jar.surfaceDryBelowMm ?? 0) : jar.plant.kind === 'moss' ? jar.plant.wiltingPointMm : 0;
       const soilNote =
-        state.soilWaterMm < WILTING_POINT_MM
-          ? 'below wilting point'
+        state.soilWaterMm < dryBelow
+          ? desert
+            ? 'surface dry'
+            : 'below wilting point'
           : hydro.soilSaturation >= 0.999
             ? 'saturated'
-            : hydro.soilSaturation > SOIL_ANOXIA_ONSET_SATURATION
+            : hydro.soilSaturation > onset
               ? 'waterlogged'
               : '';
       soil.set(formatFixed(state.soilWaterMm, 1), soilNote);
-      soilGauge.set(state.soilWaterMm / SOIL_WATER_CAPACITY_MM);
+      (desert ? desertGauge : soilGauge).set(state.soilWaterMm / jar.saturationMm);
 
       // Water.
-      waterTable.set(formatWaterLevel(hydro), describeWater(hydro, view.canopyTopCm));
+      waterTable.set(formatWaterLevel(hydro), describeWater(hydro, view.canopyTopCm, jar));
       freeWater.set(
         integer.format(hydro.freeMl),
         hydro.standingMl >= 0.5 ? `${integer.format(hydro.standingMl)} mL standing` : '',
       );
       pores.set(
         integer.format(hydro.soilSaturation * 100),
-        hydro.soilSaturation >= 0.999 ? 'anoxic' : hydro.soilSaturation > SOIL_ANOXIA_ONSET_SATURATION ? 'suffocating' : '',
+        hydro.soilSaturation >= 0.999 ? 'anoxic' : hydro.soilSaturation > onset ? 'suffocating' : '',
       );
       pourButton.disabled = !view.canPour;
       syphonButton.disabled = !view.canSyphon;
+      const deepest = `${jar.maxStandingWaterMm / 10} cm over the ${desert ? 'gravel' : 'soil'}`;
       setText(
         waterNote,
         !view.canPour
-          ? `Flooded as deep as the jar allows (${MAX_STANDING_WATER_MM / 10} cm over the soil). Syphon some off to let it recover.`
+          ? `Flooded as deep as the jar allows (${deepest}). Syphon some off to let it recover.`
           : hydro.standingCm > 0
-            ? 'The substrate is saturated: microbes in the soil and litter have stopped breathing, and drowned moss trades gas 85 % more slowly.'
-            : 'Each pour first soaks the soil to field capacity; the rest drains to the clay balls, where the water table rises.',
+            ? desert
+              ? 'The sand is saturated: microbes in it have stopped breathing, and a drowned succulent trades gas 85 % more slowly.'
+              : 'The substrate is saturated: microbes in the soil and litter have stopped breathing, and drowned moss trades gas 85 % more slowly.'
+            : desert
+              ? 'Each pour first wets the sand and gravel to field capacity, which is low; the rest drains to the bottom, where the water table rises.'
+              : 'Each pour first soaks the soil to field capacity; the rest drains to the clay balls, where the water table rises.',
       );
-      moss.set(formatFixed(state.mossBiomassGrams, 2));
+      if (desert && jar.plant.kind === 'succulent') {
+        const hydration = succulentHydration(state, jar.plant);
+        succulent.set(formatFixed(state.succulentDryGrams, 2));
+        leafWater.set(
+          integer.format(hydration * 100),
+          hydration < jar.plant.hydrationEmptyFraction
+            ? 'parched'
+            : hydration < jar.plant.hydrationFullFraction
+              ? 'drawing on its store'
+              : '',
+        );
+        acid.set(integer.format(state.storedAcidUmol));
+      } else {
+        moss.set(formatFixed(state.mossBiomassGrams, 2));
+      }
       detritus.set(formatFixed(state.detritusGrams, 2));
 
       // Light.

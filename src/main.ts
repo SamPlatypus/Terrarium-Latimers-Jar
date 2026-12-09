@@ -9,10 +9,12 @@
  * are never on together) and hands read-only views to the renderer, the HUD
  * and the field guide. Saved jars (the autosave, three slots, exported
  * files) come and go only through src/save: a load is validated in full
- * before installJar swaps it in, in one step.
+ * before installJar swaps it in, in one step. "New jar" offers the jar
+ * types (src/simulation/jarTypes.ts); a jar keeps its type for life.
  */
 import './styles.css';
 import { createHud } from './components/hud';
+import { createJarPicker } from './components/jarPicker';
 import { createSavesPanel, showSaveNotice } from './components/savesPanel';
 import { TelemetryHistory } from './components/sparklines';
 import {
@@ -28,6 +30,7 @@ import {
   createFauna,
   curlIsopod,
   drownedCount,
+  inBurrow,
   isopodActivity,
   isopodAt,
   isopodCentre,
@@ -43,9 +46,7 @@ import { GUIDE_UI, targetKey, type GuideSnapshot } from './guide/entries';
 import { animalTargets, hitTest, type GuideScene } from './guide/hitTest';
 import { nextInspectMode, type InspectMode, type InspectTool } from './guide/modes';
 import {
-  FIELD_CAPACITY_MM,
   LIGHT_LEVELS,
-  MAX_STANDING_WATER_MM,
   MINUTES_PER_DAY,
   MINUTES_PER_HOUR,
   POUR_INCREMENT_ML,
@@ -59,6 +60,7 @@ import {
   createInitialState,
   environmentAt,
   equalizeHeadspace,
+  jarOf,
   ledgerDrift,
   massLedger,
   netCo2PpmPerHour,
@@ -72,6 +74,7 @@ import {
   type TerrariumState,
 } from './simulation/engine';
 import { hydrologyOf, splitBedWater } from './simulation/habitat';
+import { isJarTypeId, isTooHumid, jarType, type JarTypeId } from './simulation/jarTypes';
 import { captureJar, serializeJar, type LiveJar } from './save/jarFile';
 import { deliverFile } from './save/fileTransfer';
 import { Autosaver, exportJar, importFile, loadSlot, saveToSlot, startup, type JarHost, type Startup } from './save/session';
@@ -87,8 +90,9 @@ const SCATTER_RADIUS_PX = 44;
 /**
  * Address parameters that describe a jar to show (for sharing a moment). Such
  * a page opens that jar instead of the autosave, and never overwrites it.
+ * ?jar=desert picks the kind of jar; ?open and ?sealed override how it starts.
  */
-const SHARED_VIEW_PARAMS = ['at', 'pour', 'open', 'light'] as const;
+const SHARED_VIEW_PARAMS = ['at', 'pour', 'open', 'sealed', 'light', 'jar'] as const;
 
 /** “Kitchen jar”, in messages. */
 const quoted = (name: string): string => `“${name}”`;
@@ -138,15 +142,26 @@ function boot(): void {
   let jarName = start.name;
 
   // ── Simulation state ──
+  const askedJar = query.get('jar');
+  const firstJar = jarType(isJarTypeId(askedJar) ? askedJar : 'classic');
   let lightName: LightLevelName = restored
     ? restored.placement
     : isLightName(query.get('light'))
       ? (query.get('light') as LightLevelName)
-      : 'window';
-  let params: SimulationParams = { lightLevel: LIGHT_LEVELS[lightName], sealed: restored ? restored.sealed : !query.has('open') };
+      : firstJar.start.light;
+  let params: SimulationParams = {
+    lightLevel: LIGHT_LEVELS[lightName],
+    sealed: restored ? restored.sealed : query.has('open') ? false : query.has('sealed') ? true : firstJar.start.sealed,
+  };
   let speed: SpeedPreset = speedById(query.get('speed') ?? DEFAULT_SPEED_ID);
   let playing = !(query.has('paused') || reducedMotion);
-  let state: TerrariumState = restored ? restored.state : createInitialState();
+  let state: TerrariumState = restored ? restored.state : createInitialState({ jarType: firstJar.id });
+  /**
+   * Whether the running jar has changed since it was started, loaded, saved to
+   * a slot or exported: if so, "New jar" asks before replacing it. A jar
+   * reopened from the autosave counts, as the autosave is its only copy.
+   */
+  let unsaved = restored !== null;
   let sealedLedger: MassLedger = restored ? restored.reference : massLedger(state);
   /** Everything that has crossed the open neck since the jar was (re)set. */
   let boundary: StepFluxes = restored ? restored.boundary : zeroFluxes();
@@ -202,9 +217,11 @@ function boot(): void {
 
   /** The water in words, for announcements. */
   const waterNow = (): string => {
-    const water = hydrologyOf(state.soilWaterMm, state.standingWaterMm);
-    if (water.standingCm > 0) return `water now stands ${water.standingCm.toFixed(1)} cm deep over the soil`;
-    if (water.stratum === 'none') return 'the soil holds it all at field capacity';
+    const jar = jarOf(state);
+    const desert = jar.plant.kind === 'succulent';
+    const water = hydrologyOf(state.soilWaterMm, state.standingWaterMm, jar);
+    if (water.standingCm > 0) return `water now stands ${water.standingCm.toFixed(1)} cm deep over the ${desert ? 'gravel' : 'soil'}`;
+    if (water.stratum === 'none') return desert ? 'the sand and gravel hold it all at field capacity' : 'the soil holds it all at field capacity';
     return `the water table is ${(-water.levelCm).toFixed(1)} cm below the surface`;
   };
 
@@ -239,7 +256,7 @@ function boot(): void {
   let waterClock = 0;
   /** The state as drawn: the true state with the displayed water level. */
   const displayState = (): TerrariumState => {
-    const split = splitBedWater(shownWater);
+    const split = splitBedWater(shownWater, jarOf(state));
     return split.soilWaterMm === state.soilWaterMm && split.standingWaterMm === state.standingWaterMm
       ? state
       : { ...state, soilWaterMm: split.soilWaterMm, standingWaterMm: split.standingWaterMm };
@@ -257,6 +274,7 @@ function boot(): void {
   let lastFrameAt = performance.now();
   let lastDescription = '';
   let shownHealth = state.healthStatus;
+  let shownHumid = isTooHumid(jarOf(state), state.relativeHumidity);
 
   // ── Loupe (anchored in jar centimetres, so it survives resizes) ──
   const loupe = { active: false, x: 2.5, y: 0.6, placed: false };
@@ -267,6 +285,11 @@ function boot(): void {
   let drag: { pointerId: number; offsetX: number; offsetY: number } | null = null;
 
   // ── HUD ──
+  /** The jar changed: due for the autosave, and not yet in a slot or a file. */
+  const changed = (): void => {
+    unsaved = true;
+    autosaver.markChanged();
+  };
   let drawerOpen = false;
   const markDirty = (): void => {
     hudDirty = true;
@@ -275,11 +298,13 @@ function boot(): void {
   const saves = createSavesPanel({
     onRename(name) {
       jarName = name;
-      autosaver.markChanged();
+      changed();
     },
     onSaveSlot(slot) {
       if (!storage) return;
-      reportWrite(saveToSlot(host, storage, slot), (name) => `Saved ${quoted(name)} to slot ${slot}.`);
+      const written = saveToSlot(host, storage, slot);
+      if (written.ok) unsaved = false;
+      reportWrite(written, (name) => `Saved ${quoted(name)} to slot ${slot}.`);
       refreshSlots();
     },
     onLoadSlot(slot) {
@@ -318,37 +343,18 @@ function boot(): void {
         markDirty();
       },
       onStepHour: stepHour,
-      onReset() {
-        autosaver.markChanged();
-        state = createInitialState();
-        params = { ...params, sealed: true };
-        sealedLedger = massLedger(state);
-        boundary = zeroFluxes();
-        pouredMl = 0;
-        syphonedMl = 0;
-        trend = null;
-        history.clear();
-        history.record(state);
-        world = createFauna(state.isopodCount, state.springtailCount, habitatFor(state));
-        drowned = 0;
-        shownDew = state.condensedWaterMl;
-        shownWater = state.soilWaterMm;
-        waterEasing = false;
-        clock.reset();
-        forceEnv = frameDirty = true;
-        markDirty();
-        guide.jarChanged();
-        hud.announce('The jar is freshly sealed again.');
+      onNewJar() {
+        picker.open(state.jarType, unsaved);
       },
       onLightChange(name) {
-        autosaver.markChanged();
+        changed();
         lightName = name;
         params = { ...params, lightLevel: LIGHT_LEVELS[name] };
         forceEnv = true;
         markDirty();
       },
       onToggleSeal() {
-        autosaver.markChanged();
+        changed();
         params = { ...params, sealed: !(params.sealed ?? true) };
         // With the cork moving, the air space over any standing water settles with the room.
         const settled = equalizeHeadspace(state);
@@ -363,18 +369,20 @@ function boot(): void {
         );
       },
       onPour() {
-        autosaver.markChanged();
+        changed();
         const moved = moveWater(POUR_INCREMENT_ML);
         markDirty();
         frameDirty = true;
+        const jar = jarOf(state);
+        const onto = jar.plant.kind === 'succulent' ? 'gravel' : 'soil';
         hud.announce(
           moved > 0
-            ? `Poured ${Math.round(moved)} mL onto the moss: ${waterNow()}.`
-            : `The jar is flooded as deep as it can go (${MAX_STANDING_WATER_MM / 10} cm over the soil).`,
+            ? `Poured ${Math.round(moved)} mL onto the ${jar.plant.kind === 'succulent' ? 'gravel' : 'moss'}: ${waterNow()}.`
+            : `The jar is flooded as deep as it can go (${jar.maxStandingWaterMm / 10} cm over the ${onto}).`,
         );
       },
       onSyphon() {
-        autosaver.markChanged();
+        changed();
         const moved = moveWater(-POUR_INCREMENT_ML);
         markDirty();
         frameDirty = true;
@@ -393,6 +401,42 @@ function boot(): void {
     history,
     { saves: saves.root },
   );
+
+  /**
+   * Start a fresh jar of a kind: its own gases, water, plant and animals, its
+   * own lid and light. Nothing of the old jar is kept.
+   */
+  function newJar(id: JarTypeId): void {
+    const jar = jarType(id);
+    state = createInitialState({ jarType: id });
+    lightName = jar.start.light;
+    params = { lightLevel: LIGHT_LEVELS[lightName], sealed: jar.start.sealed };
+    sealedLedger = massLedger(state);
+    boundary = zeroFluxes();
+    pouredMl = 0;
+    syphonedMl = 0;
+    trend = null;
+    history.clear();
+    history.record(state);
+    world = createFauna(state.isopodCount, state.springtailCount, habitatFor(state));
+    drowned = 0;
+    const env = environmentAt(state.simTimeMinutes, params);
+    shownAmbient = env.daylight * params.lightLevel;
+    shownDaylight = env.daylight;
+    shownDew = state.condensedWaterMl;
+    shownWater = state.soilWaterMm;
+    waterEasing = false;
+    shownHealth = state.healthStatus;
+    shownHumid = isTooHumid(jar, state.relativeHumidity);
+    clock.reset();
+    forceEnv = frameDirty = true;
+    markDirty();
+    autosaver.markChanged();
+    unsaved = false;
+    guide.jarChanged();
+    hud.announce(`A new ${jar.name.charAt(0).toLowerCase()}${jar.name.slice(1)} has started, ${jar.start.sealed ? 'sealed' : 'open to the room'}.`);
+  }
+  const picker = createJarPicker(document.body, newJar);
 
   // ── Field guide (a preference of this page only: never saved) ──
   /** The jar as drawn, for the guide's hit-testing and its ring. */
@@ -437,7 +481,7 @@ function boot(): void {
   }
 
   function stepHour(): void {
-    autosaver.markChanged();
+    changed();
     advance(MINUTES_PER_HOUR);
     forceEnv = true;
     markDirty();
@@ -500,9 +544,12 @@ function boot(): void {
     shownHealth = state.healthStatus;
     clock.reset();
     achievedSpeedRatio = 1;
+    shownHumid = isTooHumid(jarOf(state), state.relativeHumidity);
     forceEnv = frameDirty = true;
     markDirty();
     autosaver.markChanged();
+    // It came from a slot or a file, so nothing is lost by replacing it until it changes.
+    unsaved = false;
     guide.jarChanged();
   }
 
@@ -527,6 +574,7 @@ function boot(): void {
       return;
     }
     const delivery = await deliverFile(file.text, file.fileName);
+    if (delivery !== 'cancelled') unsaved = false;
     saves.setStatus(
       delivery === 'cancelled' ? 'Export cancelled.' : `${delivery === 'shared' ? 'Shared' : 'Exported'} ${quoted(file.name)} as ${file.fileName}.`,
     );
@@ -672,17 +720,19 @@ function boot(): void {
     const cm = renderer.toJarCm(point.x, point.y);
     const iso = isopodAt(world, cm.x, cm.y, TOUCH_RADIUS_PX / scale, habitat);
     if (iso) {
-      autosaver.markChanged();
-      if (curlIsopod(world, iso, state.healthStatus)) hud.announce('The pill bug rolled itself into a ball.');
-      else if (iso.mode === 'drowned') hud.announce('This pill bug has drowned.');
-      else if (iso.wall !== 0) hud.announce('The pill bug clamps itself tighter to the glass.');
-      else if (iso.submerged > 0) hud.announce('The pill bug is struggling under the water.');
+      changed();
+      const noun = jarOf(state).animals.isopodNoun.one;
+      if (curlIsopod(world, iso, state.healthStatus)) hud.announce(`The ${noun} rolled itself into a ball.`);
+      else if (iso.mode === 'drowned') hud.announce(`This ${noun} has drowned.`);
+      else if (inBurrow(iso)) hud.announce(`The ${noun} is tucked away in its burrow under the stone.`);
+      else if (iso.wall !== 0) hud.announce(`The ${noun} clamps itself tighter to the glass.`);
+      else if (iso.submerged > 0) hud.announce(`The ${noun} is struggling under the water.`);
       frameDirty = true;
       return;
     }
     const hopped = scatterSpringtails(world, cm.x, cm.y, SCATTER_RADIUS_PX / scale, habitat, state.healthStatus);
     if (hopped > 0) {
-      autosaver.markChanged();
+      changed();
       hud.announce(hopped === 1 ? 'A springtail sprang away.' : `${hopped} springtails sprang away.`);
       frameDirty = true;
     }
@@ -714,6 +764,8 @@ function boot(): void {
 
   // ── Keyboard ──
   window.addEventListener('keydown', (event) => {
+    // The picker is a modal dialog: its keys are its own (Escape closes it, and only it).
+    if (picker.isOpen) return;
     if (event.key === 'Escape') {
       if (drawerOpen) setDrawer(false);
       else if (guide.current) guide.close('escape');
@@ -781,6 +833,10 @@ function boot(): void {
         boundary: () => ({ ...boundary }),
         playing: () => playing,
         jarName: () => jarName,
+        jarType: () => state.jarType,
+        /** Whether "New jar" would ask before replacing this jar. */
+        unsaved: () => unsaved,
+        pickerOpen: () => picker.isOpen,
         /** Everything a save keeps, as text: equal fingerprints mean identical jars. */
         fingerprint: () => serializeJar(captureJar(host.current()), { name: 'fingerprint', createdAt: new Date(0) }),
         /** What Export would write now. */
@@ -806,7 +862,7 @@ function boot(): void {
 
     const due = clock.tick(now, playing ? speed.simMinutesPerSecond : 0) * SIM_DT_MINUTES;
     if (due > 0) {
-      autosaver.markChanged();
+      changed();
       const ran = advance(due, FRAME_BUDGET_MS);
       if (ran < due - 1e-9) clock.dropBacklog();
       achievedSpeedRatio += (ran / due - achievedSpeedRatio) * 0.08;
@@ -823,6 +879,16 @@ function boot(): void {
           : state.healthStatus === 'hypoxic_torpor'
             ? 'Hypoxic torpor: oxygen is below 12 percent and the fauna have curled up.'
             : 'Anoxic coma: oxygen is below 2 percent.',
+      );
+    }
+    const humid = isTooHumid(jarOf(state), state.relativeHumidity);
+    if (humid !== shownHumid) {
+      shownHumid = humid;
+      markDirty();
+      hud.announce(
+        humid
+          ? `Too humid for a desert jar: humidity is ${Math.round(state.relativeHumidity)} percent.`
+          : 'The desert jar’s air is dry enough again.',
       );
     }
 
@@ -855,7 +921,7 @@ function boot(): void {
     const faunaMinutes = playing ? elapsed * Math.min(speed.simMinutesPerSecond, faunaRate) : 0;
     const hopping = world.springtails.some((st) => st.hop !== null);
     if (faunaMinutes > 0 || hopping || waterMoving || world.ripples.length > 0) {
-      if (faunaMinutes > 0 || hopping) autosaver.markChanged();
+      if (faunaMinutes > 0 || hopping) changed();
       settleFauna(world, habitat);
       updateFauna(world, { habitat, light: shownAmbient, health: state.healthStatus }, faunaMinutes, elapsed);
       frameDirty = true;
@@ -868,7 +934,8 @@ function boot(): void {
       state = { ...state, isopodCount: Math.max(0, world.isopods.length - drowned) };
       forceEnv = true;
       markDirty();
-      hud.announce(more === 1 ? 'A pill bug has drowned.' : `${more} pill bugs have drowned.`);
+      const noun = jarOf(state).animals.isopodNoun;
+      hud.announce(more === 1 ? `A ${noun.one} has drowned.` : `${more} ${noun.many} have drowned.`);
     }
 
     // The scene repaints at a pace the device can afford; the fauna every frame; a moving water level every frame.
@@ -916,8 +983,8 @@ function boot(): void {
         pouredMl,
         syphonedMl,
         // Half a millilitre is the smallest amount worth a button press either way.
-        canPour: state.standingWaterMm < MAX_STANDING_WATER_MM - 0.07,
-        canSyphon: state.soilWaterMm + state.standingWaterMm > FIELD_CAPACITY_MM + 0.07,
+        canPour: state.standingWaterMm < jarOf(state).maxStandingWaterMm - 0.07,
+        canSyphon: state.soilWaterMm + state.standingWaterMm > jarOf(state).fieldCapacityMm + 0.07,
         canopyTopCm: habitat.canopyTop,
       });
       hud.updateTrends(state, trend);

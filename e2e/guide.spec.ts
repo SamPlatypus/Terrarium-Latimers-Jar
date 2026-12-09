@@ -179,6 +179,17 @@ async function closeDrawer(page: Page): Promise<void> {
   await expect(page.locator('#drawer')).toBeHidden();
 }
 
+/** "New jar" opens the picker: start a jar of this kind, replacing the old one if asked. */
+async function startNewJar(page: Page, kind: 'classic' | 'desert' = 'classic'): Promise<void> {
+  await page.locator('#reset-jar').click();
+  await expect(page.locator('#jar-picker')).toBeVisible();
+  await page.locator(`#jar-type-${kind}`).check();
+  await page.locator('#jar-picker-start').click();
+  const replace = page.locator('#jar-picker-replace');
+  if (await replace.isVisible()) await replace.click();
+  await expect(page.locator('#jar-picker')).toBeHidden();
+}
+
 /** The canvas's own size, which a card must never change. */
 const canvasSize = (page: Page): Promise<number[]> =>
   page.evaluate(() => {
@@ -425,7 +436,7 @@ test.describe('field guide', () => {
     await closeDrawer(page);
 
     const replacements: Array<[string, () => Promise<void>]> = [
-      ['reset', () => page.locator('#reset-jar').click()],
+      ['reset', () => startNewJar(page)],
       [
         'load',
         async () => {

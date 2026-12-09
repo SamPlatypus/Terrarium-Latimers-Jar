@@ -36,6 +36,17 @@ async function openDrawer(page: Page): Promise<void> {
   await page.waitForTimeout(320);
 }
 
+/** "New jar" opens the picker: start a jar of this kind, replacing the old one if asked. */
+async function startNewJar(page: Page, kind: 'classic' | 'desert' = 'classic'): Promise<void> {
+  await page.locator('#reset-jar').click();
+  await expect(page.locator('#jar-picker')).toBeVisible();
+  await page.locator(`#jar-type-${kind}`).check();
+  await page.locator('#jar-picker-start').click();
+  const replace = page.locator('#jar-picker-replace');
+  if (await replace.isVisible()) await replace.click();
+  await expect(page.locator('#jar-picker')).toBeHidden();
+}
+
 async function rename(page: Page, name: string): Promise<void> {
   const field = page.locator('#jar-name');
   await field.fill(name);
@@ -92,7 +103,7 @@ test.describe('saves', () => {
     const file = await download.path();
 
     // Start again, under another name.
-    await page.locator('#reset-jar').click();
+    await startNewJar(page);
     await rename(page, 'Something else');
     expect(await fingerprint(page)).not.toBe(saved);
 
@@ -286,7 +297,7 @@ test.describe('saves', () => {
     const tampered = JSON.parse(good) as { state: { pools: { o2Ppm: number } }; schemaVersion: number };
     tampered.state.pools.o2Ppm = -1;
     const newer = JSON.parse(good) as { schemaVersion: number };
-    newer.schemaVersion = 2;
+    newer.schemaVersion += 1; // one past this version's
     const cases: Array<[string, string, string]> = [
       ['notes.jar.json', 'Dear diary, today the moss grew.', 'This jar file looks damaged and couldn’t be opened.'],
       ['tampered.jar.json', JSON.stringify(tampered), 'This jar file looks damaged and couldn’t be opened.'],
@@ -330,7 +341,7 @@ test.describe('saves', () => {
     const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#export-jar').click()]);
     expect(download.suggestedFilename()).toBe('offline-jar.jar.json');
     const text = await exportedText(page);
-    await page.locator('#reset-jar').click();
+    await startNewJar(page);
     await importPayload(page, 'offline-jar.jar.json', text);
     await expect(page.locator('#save-status')).toHaveText('Opened “Offline jar”. It’s paused: press play to carry on.');
     await page.reload();
