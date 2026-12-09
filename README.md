@@ -73,6 +73,10 @@ soil, dew and biomass.
 | --- | --- |
 | ![The jar flooded 2.2 cm over the moss: the loupe shows a raft of springtails on the water surface beside the glass and a pill bug gripping the wall above it; the drawer's Water section reads +2.2 cm, 330 mL free, soil pores 100 % full](docs/flood-desktop.png) | ![The flooded jar on a phone: pill bugs on both walls just above the water line, the loupe on the left one, the moss under a layer of water, saturated soil and the Flooded chip in the playback pill](docs/flood-phone.png) |
 
+| Desktop: the desert jar on its fourth morning, open | Phone, dark theme: the woodlouse out at night |
+| --- | --- |
+| ![The open desert jar at 10:00 on day 4: pale gravel over sand over a thin mineral soil, a blue-green succulent rosette and a flat stone with a burrow under it; the telemetry drawer's 24-hour CO₂ trend dips overnight, when the succulent takes CO₂ in, and climbs again by day](docs/desert-desktop.png) | ![The desert jar on a phone at 23:19 on day 3: the loupe magnifies the woodlouse walking on the gravel beside the succulent, out of its burrow under the stone](docs/desert-phone.png) |
+
 ## Running it
 
 ```bash
@@ -1357,8 +1361,8 @@ autosave, a slot or an exported file.
 Measured in headless (software-rendered) Chromium, the app holds about 60 fps
 at phone size, with or without a flood and with the loupe on. A full-screen 2×
 desktop canvas runs at 51–53 fps, including a flooded, open jar at a month per
-second. At a month per second the desert jar matches the moss jar: 59–61 fps
-against 60–61 on the phone, and 52–53 against 51–53 on the desktop.
+second. At a month per second the desert jar keeps pace with the moss jar.
+Over two runs both held 59–61 fps on the phone and 48–53 fps on the desktop.
 
 ## The scene
 
