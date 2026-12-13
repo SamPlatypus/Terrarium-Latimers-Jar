@@ -59,11 +59,16 @@ soil, dew and biomass.
   - The new **desert jar** has sand and gravel over a thin mineral soil, a flat
     stone and a small succulent with CAM photosynthesis. Its one woodlouse
     (*Armadillo officinalis*) shelters under the stone by day. The jar starts
-    open; sealed, it soon shows **Too humid for a desert jar**.
+    open, its air close to the room's; sealed, it shows **Too humid for a
+    desert jar** within a few hours.
 
   Every desert rate and threshold is a **provisional assumption**, listed
   under [Desert jar assumptions](#desert-jar-assumptions). None is taken from
   a source yet. The desert jar's guide cards are pending review.
+- **Phase 5a.1** brings the open desert jar's air close to the room's. By a
+  window its humidity now averages about 62 %, against the room's 50 %,
+  where it sat near 79 %. Corked, it takes 2 to 4 hours to turn **Too
+  humid**. The classic jar is unchanged.
 
 | Desktop: loupe and telemetry drawer | Phone, dark theme: loupe on a pill bug |
 | --- | --- |
@@ -82,7 +87,7 @@ soil, dew and biomass.
 ```bash
 npm install          # dev tooling only: TypeScript, Vite, Vitest, Playwright
 npm run dev          # local dev server with hot reload
-npm test             # 364 unit tests, including the conservation proofs
+npm test             # 365 unit tests, including the conservation proofs
 npm run build        # type-check, then build dist/
 npm run test:e2e     # build, then 92 browser checks on phone and desktop
 npm run check        # type-check + unit tests + build
@@ -503,10 +508,13 @@ soil. Unlike the moss jar's strata, each has its own porosity:
 - **The dry crust.** Moist sand holds its water loosely: the air over it
   would saturate. Its water activity is 1 − e^(−W/0.5 mm), where the moss's
   is 1 − e^(−W/1 mm). But sand dries at the surface first, and the dry crust
-  slows evaporation to 4 % of the moss carpet's exchange with the air.
-  - Open, the air peaks at about 84 % RH.
-  - Corked, it passes 90 % within about 20 minutes and then sits at
-    95–100 %.
+  slows evaporation to 0.6 % of the moss carpet's exchange with the air.
+  - Open, the air stays close to the room's 50 % RH. Undisturbed by a
+    window, its daily mean is about 62 % RH and its peak about 68 %. Damp
+    sand and the succulent's leaves keep it a little above the room.
+  - Corked, it passes 90 % within 2 to 4 hours and then sits at 94–100 %.
+    It takes longest from a fresh jar in the morning, as the jar warms, and
+    least in the evening, as it cools.
 
 **The succulent** is one small rosette that photosynthesises by
 crassulacean acid metabolism (CAM). It takes in CO₂ at night and stores it as
@@ -565,10 +573,12 @@ up to 12.3 g per gram dry.
 So in drought the succulent lives on its store, long after moss would have
 wilted. Measured open, in bright light, never watered:
 
-- the roots run dry (under 0.5 mm in the bed) on day 88;
-- on day 118 the rosette is still at full vigour, its leaves 66 % full,
-  losing under 1 % of its store a day;
-- vigour falls to 0.55 by day 180, and to 0 by about day 358.
+- the roots run dry (under 0.5 mm in the bed) on day 204, the leaves still
+  62 % full;
+- on day 234 the rosette's vigour is 0.83, its leaves 50 % full, losing
+  under 1 % of its store a day;
+- vigour falls to 0.53 by day 264 and 0.31 by day 294, and reaches 0, the
+  store down to a fifth, on about day 449.
 
 Moss on this sand would be wilted from the start: the bed holds 6.24 mm
 against gravity, under the moss's 8 mm wilting point. The open moss jar
@@ -583,7 +593,8 @@ the dry leaves. There are no springtails.
 for a desert jar: humidity is 97 %. Lift the cork to let it dry out.” The
 last sentence shows only while the cork is in. The playback pill also shows
 a **Too humid** flag, as it shows **Flooded**. Corked, the status appears
-within about 20 minutes; uncorked, it clears within hours. It is only a
+within 2 to 4 hours, as vapour comes up slowly through the dry crust;
+uncorked, it clears within hours. It is only a
 warning: nothing rots or goes mouldy (see [Simplifications](#simplifications)).
 The drawer's readouts follow the jar: the desert jar shows the succulent's
 dry mass, how full its leaves are and its stored acid in place of the moss.
@@ -602,8 +613,9 @@ opposite way to the moss jar's:
   628 ppm a day.
 - The air's CO₂ + O₂ falls by more than 100 ppm over a night, while that CO₂
   is in the acid. It is back within 5 ppm by the next dusk.
-- Open, the CO₂ dips to about 332 ppm at night and rises to about 441 ppm by
-  day: the reverse of the open moss jar.
+- Open, in bright light, the CO₂ falls to about 312 ppm by 20:30, as the
+  night uptake outpaces the air coming in through the neck, and rises to
+  about 442 ppm by late afternoon: the reverse of the open moss jar.
 - Over a simulated year, sealed or open, the budget closes to about 1e-13,
   the acid included.
 
@@ -628,7 +640,7 @@ about real desert plants or animals.
 | Field capacity: mineral soil, sand, gravel | 0.22, 0.07, 0.03 | `DESERT_*_FIELD_CAPACITY` |
 | Water in the bed at the start | 4 mm | `DESERT_BASELINE_SOIL_WATER_MM` |
 | Surface water activity scale | 0.5 mm (the moss's is 1 mm) | `DESERT_SURFACE_DRYING_SCALE_MM` |
-| Dry crust: vapour exchange, as a share of the moss carpet's | 0.04 | `DESERT_SURFACE_VAPOR_CONDUCTANCE` |
+| Dry crust: vapour exchange, as a share of the moss carpet's | 0.006, provisional (0.04 until 0.6.1) | `DESERT_SURFACE_VAPOR_CONDUCTANCE` |
 | Deepest standing water a pour makes | 60 mm, as in the moss jar | `DESERT_MAX_STANDING_WATER_MM` |
 | Starting air | 420 ppm CO₂, 209 500 ppm O₂, 50 % RH, no dew | `DESERT_BASELINE_*` |
 | Dry leaves at the start | 0.3 g | `DESERT_BASELINE_DETRITUS_G` |
@@ -819,7 +831,7 @@ is at least 44 × 44 px.
 {
   "format": "latimers-jar",
   "schemaVersion": 2,
-  "appVersion": "0.6.0",
+  "appVersion": "0.6.1",
   "createdAt": "2026-12-06T10:42:00.000Z",
   "name": "Kitchen jar",
   "jarType": "classic",
@@ -1113,7 +1125,7 @@ autosave, a slot or an exported file.
 
 ## Verification
 
-`npm test` runs eighteen suites (364 tests):
+`npm test` runs eighteen suites (365 tests):
 
 - **`classic-regression.test.ts`**: the classic jar against version 0.5.2,
   bit for bit. It runs a script of more than a simulated year (sealed and
@@ -1137,8 +1149,11 @@ autosave, a slot or an exported file.
     one over a whole day (within 5 ppm), but not overnight. The low comes
     before dawn and the high at dusk.
   - In drought the succulent lives on its leaf water: a month after its roots
-    run dry, it is still at full vigour, taking in and fixing CO₂.
-  - Too humid shows within an hour of corking and never in the moss jar.
+    run dry, it is still above half vigour, taking in and fixing CO₂, and its
+    store lasts more than a hundred days beyond the roots.
+  - Open and undisturbed by a window, each of five days has a mean humidity
+    within 15 points of the room air's 50 %, and never reaches Too humid.
+  - Too humid shows within four hours of corking and never in the moss jar.
   - The woodlouse shelters by day and is out at night at real time, 10 min/s
     and 1 h/s, in dim, window and bright light. On a dry surface it stays in,
     and if the surface dries at night it goes home.
@@ -1351,8 +1366,8 @@ autosave, a slot or an exported file.
   - a jar with unsaved changes asks before it is replaced, while a fresh jar
     or one just saved to a slot does not, and **Go back** and **Cancel**
     change nothing;
-  - a desert jar starts open in bright light, shows Too humid an hour after
-    corking, and clears three hours after uncorking;
+  - a desert jar starts open in bright light, shows Too humid five hours
+    after corking, and clears three hours after uncorking;
   - a desert file imported into a moss jar, and the reverse, arrives exactly
     as saved, while a file for an unknown kind of jar changes nothing;
 - at least 30 fps with the fauna moving, and again in a flood. At a month per

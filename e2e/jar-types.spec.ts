@@ -217,7 +217,8 @@ test.describe('the desert jar', () => {
 
     await page.locator('#seal-switch').click();
     expect(await debug(page, (d) => d.sealed())).toBe(true);
-    await page.locator('#step-hour').click();
+    // The dry crust lets vapour up slowly: a few hours after the cork goes in, the air is too humid.
+    for (let i = 0; i < 5; i++) await page.locator('#step-hour').click();
     await expect(page.locator('#humid-status')).toBeVisible();
     await expect(page.locator('#humid-status')).toContainText(/^Too humid for a desert jar: humidity is \d+ %\. Lift the cork to let it dry out\.$/);
     await expect(page.locator('#humid-chip')).toBeVisible();

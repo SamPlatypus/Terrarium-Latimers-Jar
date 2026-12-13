@@ -4,7 +4,7 @@
  * status, and the woodlouse's day in its burrow.
  */
 import { describe, expect, it } from 'vitest';
-import { LIGHT_LEVELS, PPM_PER_UMOL, WILTING_POINT_MM, type LightLevelName } from '../src/simulation/constants';
+import { LIGHT_LEVELS, PPM_PER_UMOL, ROOM_AIR_RELATIVE_HUMIDITY, WILTING_POINT_MM, type LightLevelName } from '../src/simulation/constants';
 import { CLASSIC_JAR, DESERT_JAR, isTooHumid, type JarTypeId, type SucculentPlant } from '../src/simulation/jarTypes';
 import {
   accumulateFluxes,
@@ -234,33 +234,41 @@ describe('the succulent’s CAM cycle', () => {
     expect(highHour).toBeLessThan(18.5); // just before the night uptake starts
   });
 
-  it('draws slowly on its stored water: in an open jar it is still at full strength a month after the sand is too dry for its roots', () => {
+  it('draws slowly on its stored water: in an open jar it keeps up its CAM cycle for months after the sand is too dry for its roots', () => {
     let s = desert();
     const params = openIn('bright');
     let rootsDryOn = 0;
     let day = 0;
-    while (rootsDryOn === 0 && day < 200) {
+    while (rootsDryOn === 0 && day < 400) {
       s = step(s, DAY, params);
       day++;
       if (s.soilWaterMm < PLANT.rootDryMm) rootsDryOn = day;
     }
-    expect(rootsDryOn).toBeGreaterThan(60); // the sand takes months to dry out…
-    expect(rootsDryOn).toBeLessThan(150);
+    expect(rootsDryOn).toBeGreaterThan(150); // the sand takes months to dry out under its crust…
+    expect(rootsDryOn).toBeLessThan(300);
     const hydrationThen = succulentHydration(s, PLANT);
-    const r = stepDetailed(step(s, 29 * DAY, params), DAY, params);
+    let r = stepDetailed(step(s, 29 * DAY, params), DAY, params);
     const hydrationNow = succulentHydration(r.state, PLANT);
-    // …and a month on, the rosette is still working its CAM cycle at full strength,
-    expect(succulentVigor(hydrationNow, PLANT)).toBe(1);
+    // …and a month on, the rosette is still working its CAM cycle on the water in its leaves,
+    expect(succulentVigor(hydrationNow, PLANT)).toBeGreaterThan(0.5);
     expect(r.fluxes.camUptake).toBeGreaterThan(50);
     expect(r.fluxes.acidFixation).toBeGreaterThan(50);
     // losing well under one per cent of its store a day.
     expect((hydrationThen - hydrationNow) / 30).toBeLessThan(0.01);
     expect(hydrationNow).toBeLessThan(hydrationThen);
+    // Its store lasts more than a hundred days beyond the roots, before it falls to the point where the plant stops.
+    day += 30;
+    while (succulentHydration(r.state, PLANT) > PLANT.hydrationEmptyFraction && day < 1000) {
+      r = stepDetailed(r.state, DAY, params);
+      day++;
+    }
+    expect(day - rootsDryOn).toBeGreaterThan(100);
+    expect(day).toBeLessThan(1000);
   });
 });
 
 describe('the too-humid status', () => {
-  it('stays clear in the open jar, and shows within the hour once the cork goes in', () => {
+  it('stays clear in the open jar, and shows within a few hours once the cork goes in', () => {
     let s = desert();
     let highest = 0;
     for (let m = 0; m < 3 * DAY; m += 10) {
@@ -273,10 +281,28 @@ describe('the too-humid status', () => {
       s = step(s, 10, sealedIn('bright'));
       minutes += 10;
     }
-    expect(minutes).toBeLessThanOrEqual(HOUR);
+    expect(minutes).toBeLessThanOrEqual(4 * HOUR); // the crust lets vapour up only slowly
     for (let m = 0; m < DAY; m += 10) {
       s = step(s, 10, sealedIn('bright'));
       expect(isTooHumid(DESERT_JAR, s.relativeHumidity)).toBe(true);
+    }
+  });
+
+  it('keeps the open jar near room air by a window: each day’s mean within 15 points of the room’s humidity, and never too humid', () => {
+    let s = desert();
+    const params = openIn('window');
+    for (let day = 1; day <= 5; day++) {
+      let sum = 0;
+      let peak = 0;
+      for (let m = 0; m < DAY; m++) {
+        s = step(s, 1, params);
+        sum += s.relativeHumidity;
+        peak = Math.max(peak, s.relativeHumidity);
+      }
+      const mean = sum / DAY;
+      expect(mean, `day ${day} mean`).toBeLessThanOrEqual(ROOM_AIR_RELATIVE_HUMIDITY + 15);
+      expect(mean, `day ${day} mean`).toBeGreaterThan(ROOM_AIR_RELATIVE_HUMIDITY); // damp sand still adds a little
+      expect(isTooHumid(DESERT_JAR, peak), `day ${day} peak ${peak}`).toBe(false);
     }
   });
 

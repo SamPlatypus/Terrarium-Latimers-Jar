@@ -369,10 +369,12 @@ export const DESERT_SURFACE_DRYING_SCALE_MM = 0.5;
 /**
  * PROVISIONAL. …but sand dries at the surface first, and the dry crust slows
  * evaporation from the moist sand beneath it to this share of the moss
- * carpet's exchange with the air. Open, the jar stays well below saturation;
- * sealed, the air climbs towards it.
+ * carpet's exchange with the air. Open, the jar stays near room air: by a
+ * window its daily mean humidity is about 62 % against the room's 50 %,
+ * peaking near 68 %. Sealed, the air climbs to saturation over a few hours.
+ * (0.04 until 0.6.1, which left the open jar at about 79 %.)
  */
-export const DESERT_SURFACE_VAPOR_CONDUCTANCE = 0.04;
+export const DESERT_SURFACE_VAPOR_CONDUCTANCE = 0.006;
 /** PROVISIONAL. Pouring stops once water stands this deep over the sand (mm), as in the moss jar. */
 export const DESERT_MAX_STANDING_WATER_MM = 60;
 
