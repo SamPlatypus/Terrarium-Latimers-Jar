@@ -64,10 +64,6 @@ import {
   GLASS_VAPOR_EXCHANGE_PER_MIN,
   HEADSPACE_ML,
   HEADSPACE_VOLUME_M3,
-  HYPOXIC_TORPOR_ENTER_O2_PPM,
-  HYPOXIC_TORPOR_EXIT_O2_PPM,
-  LETHAL_ANOXIA_ENTER_O2_PPM,
-  LETHAL_ANOXIA_EXIT_O2_PPM,
   LIGHT_LEVELS,
   MAGNUS_A_PA,
   MAGNUS_B,
@@ -89,15 +85,8 @@ import {
   REFERENCE_TEMPERATURE_C,
   ROOM_AIR_CO2_PPM,
   ROOM_AIR_O2_PPM,
-  ROOM_AIR_RELATIVE_HUMIDITY,
-  ROOM_AIR_TEMP_C,
-  ROOM_MEAN_TEMP_C,
-  ROOM_TEMP_AMPLITUDE_C,
-  ROOM_TEMP_PEAK_PHASE,
   SIM_DT_MINUTES,
   SUBMERGED_GAS_EXCHANGE_REDUCTION,
-  SUBSTRATE_TEMP_AMPLITUDE_C,
-  SUBSTRATE_TEMP_LAG_PHASE,
   SUNRISE_PHASE,
   SUNSET_PHASE,
   SURFACE_VAPOR_EXCHANGE_PER_MIN,
@@ -115,14 +104,19 @@ import {
   ppmToUmol,
   ventRatePerMinute,
 } from './constants';
-import { desertLayer, headspaceForStanding, livingLayer, soilAeration, submergedFraction } from './habitat';
+import { alpineLayer, desertLayer, headspaceForStanding, livingLayer, soilAeration, submergedFraction } from './habitat';
 import {
+  CLASSIC_CLIMATE,
+  CLASSIC_OXYGEN,
   CLASSIC_JAR,
   isJarTypeId,
   jarType,
+  type C3Plant,
+  type Climate,
   type JarType,
   type JarTypeId,
   type MossPlant,
+  type OxygenThresholds,
   type SucculentPlant,
 } from './jarTypes';
 
@@ -147,7 +141,7 @@ export interface TerrariumState {
   relativeHumidity: number; // 0.0 to 100.0%
   condensedWaterMl: number; // 0.0 to 1.2 mL (dew on inner glass)
   // Biomass & Trophic Pools
-  mossBiomassGrams: number; // Baseline: ~3.0 g fresh weight (~0.6 g dry weight); 0 in jars without moss
+  mossBiomassGrams: number; // Baseline: ~3.0 g fresh weight (~0.6 g dry weight); the cushion plant's in the alpine jar (4.0 g); 0 in the desert jar
   detritusGrams: number; // dry weight of litter
   // The succulent (desert jar; all 0 in the moss jar)
   succulentDryGrams: number; // dry matter of the rosette, as CH₂O
@@ -372,23 +366,25 @@ export function daylightFraction(phase: number): number {
   return Math.sin((Math.PI * (phase - SUNRISE_PHASE)) / (SUNSET_PHASE - SUNRISE_PHASE));
 }
 
-/** The glass is thin and tracks the room: 18 °C before dawn, 22 °C mid-afternoon. */
-export function glassTemperatureC(phase: number): number {
-  return ROOM_MEAN_TEMP_C + ROOM_TEMP_AMPLITUDE_C * Math.cos(2 * Math.PI * (phase - ROOM_TEMP_PEAK_PHASE));
+/**
+ * The glass is thin and tracks the room the jar stands in: in the moss jar's
+ * heated room, 18 °C before dawn and 22 °C mid-afternoon.
+ */
+export function glassTemperatureC(phase: number, climate: Climate = CLASSIC_CLIMATE): number {
+  return climate.meanTempC + climate.glassAmplitudeC * Math.cos(2 * Math.PI * (phase - climate.peakPhase));
 }
 
 /** The substrate's thermal mass damps and delays the daily swing. */
-export function substrateTemperatureC(phase: number): number {
+export function substrateTemperatureC(phase: number, climate: Climate = CLASSIC_CLIMATE): number {
   return (
-    ROOM_MEAN_TEMP_C +
-    SUBSTRATE_TEMP_AMPLITUDE_C *
-      Math.cos(2 * Math.PI * (phase - ROOM_TEMP_PEAK_PHASE - SUBSTRATE_TEMP_LAG_PHASE))
+    climate.meanTempC +
+    climate.substrateAmplitudeC * Math.cos(2 * Math.PI * (phase - climate.peakPhase - climate.substrateLagPhase))
   );
 }
 
 /** Bulk headspace air: conductance-weighted mean of the glass and the substrate. */
-export function airTemperatureC(phase: number): number {
-  return mixAirTemperature(glassTemperatureC(phase), substrateTemperatureC(phase));
+export function airTemperatureC(phase: number, climate: Climate = CLASSIC_CLIMATE): number {
+  return mixAirTemperature(glassTemperatureC(phase, climate), substrateTemperatureC(phase, climate));
 }
 
 function mixAirTemperature(glassTempC: number, substrateTempC: number): number {
@@ -396,21 +392,26 @@ function mixAirTemperature(glassTempC: number, substrateTempC: number): number {
 }
 
 /**
- * Forcing at a moment in time. Temperatures depend on the time of day only, so
- * a state's relative humidity maps to a definite amount of vapour no matter
- * which light level the jar is placed in.
+ * Forcing at a moment in time, in a jar with this climate (the moss jar's by
+ * default). Temperatures depend on the time of day only, so a state's relative
+ * humidity maps to a definite amount of vapour no matter which light level the
+ * jar is placed in.
  */
-export function environmentAt(simTimeMinutes: number, params: SimulationParams = DEFAULT_PARAMS): Environment {
+export function environmentAt(
+  simTimeMinutes: number,
+  params: SimulationParams = DEFAULT_PARAMS,
+  climate: Climate = CLASSIC_CLIMATE,
+): Environment {
   const phase = phaseOf(simTimeMinutes);
   const daylight = daylightFraction(phase);
   return {
     phase,
     daylight,
     ppfd: PEAK_PPFD * daylight * params.lightLevel,
-    roomTempC: glassTemperatureC(phase),
-    glassTempC: glassTemperatureC(phase),
-    substrateTempC: substrateTemperatureC(phase),
-    airTempC: airTemperatureC(phase),
+    roomTempC: glassTemperatureC(phase, climate),
+    glassTempC: glassTemperatureC(phase, climate),
+    substrateTempC: substrateTemperatureC(phase, climate),
+    airTempC: airTemperatureC(phase, climate),
   };
 }
 
@@ -451,8 +452,11 @@ export function oxygenLimitation(o2Ppm: number, halfSaturationPpm: number): numb
 
 const CLASSIC_MOSS = CLASSIC_JAR.plant as MossPlant;
 
-/** Moss hydration: desiccated at the wilting point, fully turgid at the optimum. */
-export function mossTurgor(soilWaterMm: number, moss: MossPlant = CLASSIC_MOSS): number {
+/** Moss hydration (or the cushion plant's): desiccated at the wilting point, fully turgid at the optimum. */
+export function mossTurgor(
+  soilWaterMm: number,
+  moss: Pick<C3Plant, 'wiltingPointMm' | 'optimalSoilWaterMm'> = CLASSIC_MOSS,
+): number {
   return smoothstep(moss.wiltingPointMm, moss.optimalSoilWaterMm, soilWaterMm);
 }
 
@@ -524,9 +528,9 @@ export function metabolicFactor(health: HealthStatus): number {
 // ─── Health diagnostics ──────────────────────────────────────────────────────
 
 /** Classification of an O₂ level with no history (used for fresh states). */
-export function classifyHealth(o2Ppm: number): HealthStatus {
-  if (o2Ppm < LETHAL_ANOXIA_ENTER_O2_PPM) return 'lethal_anoxia';
-  if (o2Ppm < HYPOXIC_TORPOR_ENTER_O2_PPM) return 'hypoxic_torpor';
+export function classifyHealth(o2Ppm: number, oxygen: OxygenThresholds = CLASSIC_OXYGEN): HealthStatus {
+  if (o2Ppm < oxygen.comaEnterPpm) return 'lethal_anoxia';
+  if (o2Ppm < oxygen.torporEnterPpm) return 'hypoxic_torpor';
   return 'optimal';
 }
 
@@ -534,16 +538,16 @@ export function classifyHealth(o2Ppm: number): HealthStatus {
  * Next health status with hysteresis, so the fauna do not flicker in and out
  * of torpor while O₂ hovers around a threshold.
  */
-export function nextHealthStatus(current: HealthStatus, o2Ppm: number): HealthStatus {
-  if (o2Ppm < LETHAL_ANOXIA_ENTER_O2_PPM) return 'lethal_anoxia';
+export function nextHealthStatus(current: HealthStatus, o2Ppm: number, oxygen: OxygenThresholds = CLASSIC_OXYGEN): HealthStatus {
+  if (o2Ppm < oxygen.comaEnterPpm) return 'lethal_anoxia';
   switch (current) {
     case 'lethal_anoxia':
-      if (o2Ppm <= LETHAL_ANOXIA_EXIT_O2_PPM) return 'lethal_anoxia';
-      return o2Ppm > HYPOXIC_TORPOR_EXIT_O2_PPM ? 'optimal' : 'hypoxic_torpor';
+      if (o2Ppm <= oxygen.comaExitPpm) return 'lethal_anoxia';
+      return o2Ppm > oxygen.torporExitPpm ? 'optimal' : 'hypoxic_torpor';
     case 'hypoxic_torpor':
-      return o2Ppm > HYPOXIC_TORPOR_EXIT_O2_PPM ? 'optimal' : 'hypoxic_torpor';
+      return o2Ppm > oxygen.torporExitPpm ? 'optimal' : 'hypoxic_torpor';
     case 'optimal':
-      return o2Ppm < HYPOXIC_TORPOR_ENTER_O2_PPM ? 'hypoxic_torpor' : 'optimal';
+      return o2Ppm < oxygen.torporEnterPpm ? 'hypoxic_torpor' : 'optimal';
   }
 }
 
@@ -580,25 +584,41 @@ interface GasBasis {
   readonly ventO2PerStep: number;
 }
 
-/** Vapour the headspace would hold if it were filled with room air (µmol). */
-const ROOM_VAPOR_UMOL = (ROOM_AIR_RELATIVE_HUMIDITY / 100) * saturationVaporUmol(ROOM_AIR_TEMP_C);
+const FULL_HEADSPACES = new Map<Climate, GasBasis>();
 
-const FULL_HEADSPACE: GasBasis = Object.freeze({
-  headspaceMl: HEADSPACE_ML,
-  scale: 1,
-  umolPerPpm: UMOL_PER_PPM,
-  roomCo2Umol: ppmToUmol(ROOM_AIR_CO2_PPM),
-  roomO2Umol: ppmToUmol(ROOM_AIR_O2_PPM),
-  roomVaporUmol: ROOM_VAPOR_UMOL,
-  ventCo2PerMin: VENT_RATE_CO2_PER_MIN,
-  ventO2PerMin: VENT_RATE_O2_PER_MIN,
-  ventH2oPerMin: VENT_RATE_H2O_PER_MIN,
-  ventCo2PerStep: -Math.expm1(-VENT_RATE_CO2_PER_MIN * SIM_DT_MINUTES),
-  ventO2PerStep: -Math.expm1(-VENT_RATE_O2_PER_MIN * SIM_DT_MINUTES),
-});
+/**
+ * The full 1.5 L air space, with the room air of the place the jar stands:
+ * its vapour is the room's relative humidity at the room's temperature. The
+ * air itself is counted at 20 °C in every jar (TOTAL_GAS_UMOL).
+ */
+function fullHeadspace(climate: Climate): GasBasis {
+  const cached = FULL_HEADSPACES.get(climate);
+  if (cached) return cached;
+  const basis: GasBasis = Object.freeze({
+    headspaceMl: HEADSPACE_ML,
+    scale: 1,
+    umolPerPpm: UMOL_PER_PPM,
+    roomCo2Umol: ppmToUmol(ROOM_AIR_CO2_PPM),
+    roomO2Umol: ppmToUmol(ROOM_AIR_O2_PPM),
+    roomVaporUmol: (climate.roomAirRelativeHumidity / 100) * saturationVaporUmol(climate.roomAirTempC),
+    ventCo2PerMin: VENT_RATE_CO2_PER_MIN,
+    ventO2PerMin: VENT_RATE_O2_PER_MIN,
+    ventH2oPerMin: VENT_RATE_H2O_PER_MIN,
+    ventCo2PerStep: -Math.expm1(-VENT_RATE_CO2_PER_MIN * SIM_DT_MINUTES),
+    ventO2PerStep: -Math.expm1(-VENT_RATE_O2_PER_MIN * SIM_DT_MINUTES),
+  });
+  FULL_HEADSPACES.set(climate, basis);
+  return basis;
+}
 
-function gasBasisFor(headspaceMl: number): GasBasis {
-  if (headspaceMl === HEADSPACE_ML) return FULL_HEADSPACE;
+/** µmol of air per ppm in an air space of this size. */
+function umolPerPpmFor(headspaceMl: number): number {
+  return headspaceMl === HEADSPACE_ML ? UMOL_PER_PPM : UMOL_PER_PPM * (headspaceMl / HEADSPACE_ML);
+}
+
+function gasBasisFor(headspaceMl: number, climate: Climate): GasBasis {
+  const full = fullHeadspace(climate);
+  if (headspaceMl === HEADSPACE_ML) return full;
   const scale = headspaceMl / HEADSPACE_ML;
   const co2 = ventRatePerMinute(DIFFUSIVITY_CO2_M2_S, headspaceMl);
   const o2 = ventRatePerMinute(DIFFUSIVITY_O2_M2_S, headspaceMl);
@@ -606,9 +626,9 @@ function gasBasisFor(headspaceMl: number): GasBasis {
     headspaceMl,
     scale,
     umolPerPpm: UMOL_PER_PPM * scale,
-    roomCo2Umol: FULL_HEADSPACE.roomCo2Umol * scale,
-    roomO2Umol: FULL_HEADSPACE.roomO2Umol * scale,
-    roomVaporUmol: ROOM_VAPOR_UMOL * scale,
+    roomCo2Umol: full.roomCo2Umol * scale,
+    roomO2Umol: full.roomO2Umol * scale,
+    roomVaporUmol: full.roomVaporUmol * scale,
     ventCo2PerMin: co2,
     ventO2PerMin: o2,
     ventH2oPerMin: ventRatePerMinute(DIFFUSIVITY_H2O_M2_S, headspaceMl),
@@ -623,8 +643,9 @@ export function headspaceGasUmol(state: Pick<TerrariumState, 'headspaceMl'>): nu
 }
 
 export function toInventory(state: TerrariumState): Inventory {
-  const basis = gasBasisFor(state.headspaceMl);
-  const vaporCapacity = saturationVaporUmol(airTemperatureC(phaseOf(state.simTimeMinutes))) * basis.scale;
+  const { climate } = jarOf(state);
+  const basis = gasBasisFor(state.headspaceMl, climate);
+  const vaporCapacity = saturationVaporUmol(airTemperatureC(phaseOf(state.simTimeMinutes), climate)) * basis.scale;
   return {
     co2: state.co2Ppm * basis.umolPerPpm,
     o2: state.o2Ppm * basis.umolPerPpm,
@@ -640,10 +661,10 @@ export function toInventory(state: TerrariumState): Inventory {
   };
 }
 
-/** A plant model's rates, per minute, worked out once per jar type. */
+/** A plant model's rates, per minute, worked out once per jar type: the moss model serves the moss carpet and the cushion plant. */
 interface MossRates {
   readonly kind: 'moss';
-  readonly plant: MossPlant;
+  readonly plant: C3Plant;
   readonly photosynthesisMaxPerMin: number;
   readonly respirationPerMin: number;
   readonly senescencePerMin: number;
@@ -680,7 +701,7 @@ function ratesFor(jar: JarType): JarRates {
   if (cached) return cached;
   const p = jar.plant;
   const plant: MossRates | SucculentRates =
-    p.kind === 'moss'
+    p.kind !== 'succulent'
       ? {
           kind: 'moss',
           plant: p,
@@ -726,7 +747,7 @@ interface Working {
 function fromWorking(w: Working): TerrariumState {
   const phase = phaseOf(w.t);
   const { inv, basis, jar } = w;
-  const vaporCapacity = saturationVaporUmol(airTemperatureC(phase)) * basis.scale;
+  const vaporCapacity = saturationVaporUmol(airTemperatureC(phase, jar.climate)) * basis.scale;
   // Liquid beyond what the pores hold (50 mm in the moss jar) stands on the surface.
   const saturation = jar.saturationMm;
   const bedMm = inv.soilWater / UMOL_H2O_PER_MM_SOIL_WATER;
@@ -942,7 +963,7 @@ export function netCo2PpmPerHour(f: StepFluxes, headspaceMl: number = HEADSPACE_
     f.succulentRespiration -
     f.camUptake -
     f.succulentUptake;
-  return (net / gasBasisFor(headspaceMl).umolPerPpm / f.minutes) * MINUTES_PER_HOUR;
+  return (net / umolPerPpmFor(headspaceMl) / f.minutes) * MINUTES_PER_HOUR;
 }
 
 // ─── Process rates ───────────────────────────────────────────────────────────
@@ -961,7 +982,8 @@ const R_SUCCULENT_SENESCENCE = 9;
 
 /**
  * The moss carpet's reactions (photosynthesis, respiration, dieback), written
- * into `out`. Returns the share of the litter still in air.
+ * into `out`; the alpine cushion plant's too, with its own rates and shape.
+ * Returns the share of the litter still in air.
  */
 function mossRates(
   w: Working,
@@ -981,14 +1003,20 @@ function mossRates(
   const mossDryG = Math.max(0, inv.mossCH2O) / UMOL_CH2O_PER_GRAM;
   const turgor = mossTurgor(soilMm, plant);
 
-  // Standing water drowns the litter and, as it rises, the moss carpet.
+  // Standing water drowns the litter and, as it rises, the moss carpet (or the cushion).
   let mossExchange = 1;
   let litterAeration = 1;
   if (bedMm > saturation) {
     const standingCm = (bedMm - saturation) / 10;
-    const layer = livingLayer(detritusG, Math.max(0, inv.mossCH2O) / MOSS_UMOL_PER_FRESH_GRAM);
-    mossExchange = mossGasExchange(submergedFraction(standingCm, layer.mossBaseCm, layer.canopyTopCm));
-    litterAeration = 1 - submergedFraction(standingCm, 0, layer.litterCm);
+    if (plant.kind === 'moss') {
+      const layer = livingLayer(detritusG, Math.max(0, inv.mossCH2O) / MOSS_UMOL_PER_FRESH_GRAM);
+      mossExchange = mossGasExchange(submergedFraction(standingCm, layer.mossBaseCm, layer.canopyTopCm));
+      litterAeration = 1 - submergedFraction(standingCm, 0, layer.litterCm);
+    } else {
+      const layer = alpineLayer(detritusG, Math.max(0, inv.mossCH2O) / MOSS_UMOL_PER_FRESH_GRAM, plant.heightCm);
+      mossExchange = mossGasExchange(submergedFraction(standingCm, 0, layer.plantTopCm));
+      litterAeration = 1 - submergedFraction(standingCm, 0, layer.litterCm);
+    }
   }
 
   const canopy = plant.canopySaturationGDry * (1 - Math.exp(-mossDryG / plant.canopySaturationGDry));
@@ -1014,7 +1042,7 @@ function mossRates(
 
   out[R_SENESCENCE] = Math.max(0, inv.mossCH2O) * m.senescencePerMin * (1 + plant.droughtSenescenceFactor * (1 - turgor));
 
-  // No succulent in a moss jar.
+  // No succulent in a moss (or alpine) jar.
   out[R_CAM_UPTAKE] = 0;
   out[R_ACID_FIXATION] = 0;
   out[R_SUCCULENT_UPTAKE] = 0;
@@ -1353,11 +1381,17 @@ function drainCondensate(inv: Inventory, dt: number, fluxes: StepFluxes): void {
 function integrate(w: Working, tEnd: number, lightLevel: number, sealed: boolean, fluxes: StepFluxes): void {
   const dt = tEnd - w.t;
   const { inv } = w;
+  const { climate } = w.jar;
 
   // 1. Biology — explicit, with forcing sampled at the step midpoint.
   const phaseMid = phaseOf(w.t + dt / 2);
   const extents = scratchRates;
-  reactionRates(w, PEAK_PPFD * daylightFraction(phaseMid) * lightLevel, substrateTemperatureC(phaseMid), extents);
+  reactionRates(
+    w,
+    PEAK_PPFD * daylightFraction(phaseMid) * lightLevel,
+    substrateTemperatureC(phaseMid, climate),
+    extents,
+  );
   for (let r = 0; r < extents.length; r++) extents[r] = extents[r]! * dt;
   limitExtents(inv, extents);
   applyReactions(inv, extents);
@@ -1372,15 +1406,17 @@ function integrate(w: Working, tEnd: number, lightLevel: number, sealed: boolean
   fluxes.succulentRespiration += extents[R_SUCCULENT_RESPIRATION]!;
   fluxes.succulentSenescence += extents[R_SUCCULENT_SENESCENCE]!;
   // The succulent's roots and leaves move water too.
-  if (w.rates.plant.kind === 'succulent') moveLeafWater(w, w.rates.plant, dt, airTemperatureC(phaseMid), fluxes);
+  if (w.rates.plant.kind === 'succulent') {
+    moveLeafWater(w, w.rates.plant, dt, airTemperatureC(phaseMid, climate), fluxes);
+  }
 
   // 2. Open neck — gases diffuse to and from the room.
   if (!sealed) ventGases(w, dt, fluxes);
 
   // 3. Water — implicit, against end-of-step temperatures.
   const phaseEnd = phaseOf(tEnd);
-  const glassTempC = glassTemperatureC(phaseEnd);
-  const substrateTempC = substrateTemperatureC(phaseEnd);
+  const glassTempC = glassTemperatureC(phaseEnd, climate);
+  const substrateTempC = substrateTemperatureC(phaseEnd, climate);
   exchangeVapor(w, glassTempC, substrateTempC, dt, sealed, fluxes);
   settleSupersaturation(w, glassTempC, substrateTempC, fluxes);
   drainCondensate(inv, dt, fluxes);
@@ -1388,7 +1424,7 @@ function integrate(w: Working, tEnd: number, lightLevel: number, sealed: boolean
 
   // 4. Clock and fauna diagnostics.
   w.t = tEnd;
-  w.health = nextHealthStatus(w.health, inv.o2 / w.basis.umolPerPpm);
+  w.health = nextHealthStatus(w.health, inv.o2 / w.basis.umolPerPpm, w.jar.animals.oxygen);
 }
 
 export interface StepResult {
@@ -1419,7 +1455,7 @@ export function stepDetailed(
 
   if (dtMinutes === 0) return { state: { ...state }, fluxes: zeroFluxes() };
 
-  const w = workingFor(state, toInventory(state), gasBasisFor(state.headspaceMl));
+  const w = workingFor(state, toInventory(state), gasBasisFor(state.headspaceMl, jarOf(state).climate));
   const fluxes = zeroFluxes();
   const t0 = state.simTimeMinutes;
   const substeps = Math.max(1, Math.ceil(dtMinutes / MAX_STEP_MINUTES - 1e-9));
@@ -1447,7 +1483,7 @@ export function step(
  * so their mole fractions (ppm, % RH) are unchanged; falling water draws room
  * air in. Either way the gas that moved is booked as vent flux.
  */
-function rebaseHeadspace(inv: Inventory, from: GasBasis, to: GasBasis, fluxes: StepFluxes): void {
+function rebaseHeadspace(inv: Inventory, from: GasBasis, to: GasBasis, climate: Climate, fluxes: StepFluxes): void {
   if (to.headspaceMl === from.headspaceMl) return;
   let dCo2: number;
   let dO2: number;
@@ -1459,9 +1495,10 @@ function rebaseHeadspace(inv: Inventory, from: GasBasis, to: GasBasis, fluxes: S
     dVapor = -inv.vapor * leaving;
   } else {
     const arriving = (to.headspaceMl - from.headspaceMl) / HEADSPACE_ML;
-    dCo2 = FULL_HEADSPACE.roomCo2Umol * arriving;
-    dO2 = FULL_HEADSPACE.roomO2Umol * arriving;
-    dVapor = FULL_HEADSPACE.roomVaporUmol * arriving;
+    const room = fullHeadspace(climate);
+    dCo2 = room.roomCo2Umol * arriving;
+    dO2 = room.roomO2Umol * arriving;
+    dVapor = room.roomVaporUmol * arriving;
   }
   inv.co2 += dCo2;
   inv.o2 += dO2;
@@ -1480,8 +1517,8 @@ function settleWaterEvent(state: TerrariumState, inv: Inventory, fluxes: StepFlu
   }
   const saturation = jar.saturationMm;
   const bedMm = inv.soilWater / UMOL_H2O_PER_MM_SOIL_WATER;
-  const basis = gasBasisFor(headspaceForStanding(bedMm > saturation ? bedMm - saturation : 0, jar));
-  rebaseHeadspace(inv, gasBasisFor(state.headspaceMl), basis, fluxes);
+  const basis = gasBasisFor(headspaceForStanding(bedMm > saturation ? bedMm - saturation : 0, jar), jar.climate);
+  rebaseHeadspace(inv, gasBasisFor(state.headspaceMl, jar.climate), basis, jar.climate, fluxes);
   return { state: fromWorking(workingFor(state, inv, basis)), fluxes };
 }
 
@@ -1570,7 +1607,7 @@ export function createInitialState(overrides: Partial<TerrariumState> = {}): Ter
     co2Ppm: start.co2Ppm,
     relativeHumidity: start.relativeHumidity,
     condensedWaterMl: start.condensedWaterMl,
-    mossBiomassGrams: plant.kind === 'moss' ? plant.baselineFreshG : 0,
+    mossBiomassGrams: plant.kind === 'succulent' ? 0 : plant.baselineFreshG,
     detritusGrams: start.detritusGrams,
     succulentDryGrams: succulent ? succulent.baselineDryG : 0,
     succulentWaterGrams: succulent ? succulentWaterCapacityGrams(succulent.baselineDryG, succulent) : 0,
@@ -1579,7 +1616,7 @@ export function createInitialState(overrides: Partial<TerrariumState> = {}): Ter
       : 0,
     isopodCount: jar.animals.isopods,
     springtailCount: jar.animals.springtails,
-    healthStatus: classifyHealth(o2Ppm),
+    healthStatus: classifyHealth(o2Ppm, jar.animals.oxygen),
     ...overrides,
     jarType: id,
     soilWaterMm,
@@ -1660,9 +1697,9 @@ export function validateState(state: TerrariumState): string[] {
   if (state.standingWaterMm * ML_PER_MM_SOIL_WATER >= jar.headspaceMl) {
     problems.push('standing water cannot fill the whole jar');
   }
-  // Each jar grows only its own plant.
+  // Each jar grows only its own plant (the cushion plant is counted in the moss pool).
   const plant = jar.plant;
-  if (plant.kind === 'moss') {
+  if (plant.kind !== 'succulent') {
     for (const key of ['succulentDryGrams', 'succulentWaterGrams', 'storedAcidUmol'] as const) {
       if (state[key] !== 0) problems.push(`${key} must be 0 in a ${jar.name.toLowerCase()} (got ${state[key]})`);
     }

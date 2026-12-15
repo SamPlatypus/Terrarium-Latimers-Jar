@@ -17,6 +17,7 @@ import {
   cardTitle,
   indexLabel,
   liveText,
+  isSpringtail,
   modelNote,
   targetKey,
   whatItIs,
@@ -106,7 +107,7 @@ export function indexItems(world: FaunaWorld, jar: JarTypeId = 'classic'): Choic
         const target: GuideTarget = { entry, id: iso.id };
         items.push({ target, label: indexLabel(target, world) });
       }
-    } else if (entry === 'springtail') {
+    } else if (entry === 'springtail' || entry === 'alpineSpringtail') {
       const first = world.springtails[0];
       if (first) {
         const target: GuideTarget = { entry, id: first.id };
@@ -122,7 +123,7 @@ export function indexItems(world: FaunaWorld, jar: JarTypeId = 'classic'): Choic
 
 /** A button label for something else under the tap. */
 function choiceLabel(target: GuideTarget, world: FaunaWorld): string {
-  return target.entry === 'springtail' ? cardTitle(target) : indexLabel(target, world);
+  return isSpringtail(target) ? cardTitle(target) : indexLabel(target, world);
 }
 
 const toRect = (box: DOMRect): Rect => ({ x: box.left, y: box.top, w: box.width, h: box.height });
@@ -235,7 +236,7 @@ export function createGuide(host: GuideHost): GuideController {
         title: cardTitle(target),
         what: whatItIs(target.entry, snap.state.jarType),
         now: live.text,
-        model: modelNote(target, snap.world).sentences,
+        model: modelNote(target, snap.world, snap.state.jarType).sentences,
         also: alsoHere(nearby, target).map((other) => ({ target: other, label: choiceLabel(other, snap.world) })),
       },
       true,
@@ -321,7 +322,7 @@ export function createGuide(host: GuideHost): GuideController {
       // Always rebuilt from the live jar, never from text kept from before.
       const snap = host.snapshot();
       const live = liveText(current, snap);
-      panel.update(live.text, modelNote(current, snap.world).sentences);
+      panel.update(live.text, modelNote(current, snap.world, snap.state.jarType).sentences);
       const spoken = announcer.observe(targetKey(current), live.category, live.announcement, nowMs);
       if (spoken) panel.announce(spoken);
     },

@@ -109,9 +109,17 @@ describe('scales and curves', () => {
     expect(lo).toBeLessThan(600);
     expect(hi).toBeGreaterThan(1400);
     expect(hi - lo).toBeCloseTo(800 * 1.24, 9);
-    const refs = placeReferences(METRICS[0]!.references, lo, hi);
+    // The references the moss jar draws: each jar shows only its own plant's compensation point.
+    const forJar = (jar: 'classic' | 'desert' | 'alpine') =>
+      METRICS[0]!.references.filter((ref) => ref.jars === undefined || ref.jars.includes(jar));
+    const refs = placeReferences(forJar('classic'), lo, hi);
     expect(refs.inside).toEqual([]);
     expect(refs.below.map((r) => r.value).sort((a, b) => a - b)).toEqual([60, 400]);
+    expect(forJar('alpine').map((r) => r.value).sort((a, b) => a - b)).toEqual([50, 400]);
+    expect(forJar('desert').map((r) => r.value)).toEqual([400]);
+    // Where the animals go still: 12 % O₂ in the moss and desert jars, 10 % in the alpine jar.
+    const o2 = (jar: 'classic' | 'desert' | 'alpine') => METRICS[1]!.references.filter((ref) => ref.jars?.includes(jar)).map((r) => r.value);
+    expect([o2('classic'), o2('desert'), o2('alpine')]).toEqual([[12], [12], [10]]);
   });
 
   it('keeps a flat trace from being blown up into noise', () => {

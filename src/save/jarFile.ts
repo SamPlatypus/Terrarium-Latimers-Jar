@@ -23,8 +23,8 @@
  *   6. a field-by-field copy into freshly built objects, with exact types
  *      (finite numbers, known enum values, lists of the right length) and the
  *      ranges the engine can produce in that kind of jar. A field that belongs
- *      to another kind of jar (moss in a desert jar, a succulent in a moss
- *      jar) means the file does not match its own jar type;
+ *      to another kind of jar (moss in a desert jar, a succulent in a moss or
+ *      alpine jar) means the file does not match its own jar type;
  *   7. cross-checks between the parts: the engine's own invariants, the water
  *      table, the headspace, the fauna census, the drowning clocks, the burrow
  *      and the conservation ledger.
@@ -191,11 +191,14 @@ const PLACEMENTS = Object.keys(LIGHT_LEVELS) as LightLevelName[];
  */
 const PLANT_POOLS = {
   moss: ['mossBiomassGrams'],
+  // The alpine jar's cushion plant is counted in the moss pool, and goes through the moss's reactions.
+  cushion: ['mossBiomassGrams'],
   succulent: ['succulentDryGrams', 'succulentWaterGrams', 'storedAcidUmol'],
 } as const satisfies Readonly<Record<PlantKind, readonly (keyof TerrariumState)[]>>;
 
 const PLANT_FLUXES = {
   moss: ['photosynthesis', 'mossRespiration', 'senescence'],
+  cushion: ['photosynthesis', 'mossRespiration', 'senescence'],
   succulent: [
     'camUptake',
     'acidFixation',
@@ -220,11 +223,19 @@ const NET_FLUXES: ReadonlySet<keyof StepFluxes> = new Set<keyof StepFluxes>([
   'rootUptake',
 ]);
 
+/** Fields of other kinds of plant that a jar with this kind of plant does not keep itself. */
+function foreignFields(kind: PlantKind, fields: Readonly<Record<PlantKind, readonly string[]>>): ReadonlySet<string> {
+  const own = new Set<string>(fields[kind]);
+  return new Set(
+    PLANT_KINDS.filter((other) => other !== kind)
+      .flatMap((other) => fields[other])
+      .filter((key) => !own.has(key)),
+  );
+}
+
 /** The boundary totals a jar of this type saves, in FLUX_NAMES order: all but another plant's. */
 export function savedFluxNames(jar: JarType): readonly (keyof StepFluxes)[] {
-  const foreign = new Set<keyof StepFluxes>(
-    PLANT_KINDS.filter((kind) => kind !== jar.plant.kind).flatMap((kind) => PLANT_FLUXES[kind]),
-  );
+  const foreign = foreignFields(jar.plant.kind, PLANT_FLUXES);
   return FLUX_NAMES.filter((name) => !foreign.has(name));
 }
 
@@ -425,7 +436,7 @@ function poolsDocument(s: TerrariumState, kind: PlantKind): Record<string, numbe
     soilWaterMm: s.soilWaterMm,
     condensedWaterMl: s.condensedWaterMl,
   };
-  return kind === 'moss'
+  return kind !== 'succulent'
     ? { ...shared, mossBiomassGrams: s.mossBiomassGrams, detritusGrams: s.detritusGrams }
     : {
         ...shared,
@@ -640,11 +651,13 @@ function refuseOtherPlants(
   jar: JarType,
   fields: Readonly<Record<PlantKind, readonly string[]>>,
 ): void {
+  const foreign = foreignFields(jar.plant.kind, fields);
   for (const kind of PLANT_KINDS) {
     if (kind === jar.plant.kind) continue;
     for (const key of fields[kind]) {
-      if (own(obj, key) !== undefined) {
-        throw reject(`${path}.${key} belongs to a jar with a ${kind} plant, not a ${jar.name.toLowerCase()} ("${jar.id}")`);
+      if (foreign.has(key) && own(obj, key) !== undefined) {
+        const name = jar.name.toLowerCase();
+        throw reject(`${path}.${key} belongs to a jar with a ${kind} plant, not ${/^[aeiou]/.test(name) ? 'an' : 'a'} ${name} ("${jar.id}")`);
       }
     }
   }
@@ -693,7 +706,7 @@ interface PlantPools {
 }
 
 function readPlantPools(pools: RawDocument, path: string, jar: JarType): PlantPools {
-  if (jar.plant.kind === 'moss') {
+  if (jar.plant.kind !== 'succulent') {
     return {
       mossBiomassGrams: numberAt(pools, 'mossBiomassGrams', path, 0, MAX_ORGANIC_GRAMS),
       succulentDryGrams: 0,
@@ -758,7 +771,7 @@ function readJar(s: RawDocument, path: string, type: JarType): Jar {
     isopodCount: fauna.isopods.filter((iso) => iso.mode !== 'drowned').length,
     springtailCount: fauna.springtails.length,
     headspaceMl,
-    healthStatus: healthOnLoad(healthMemory, o2Ppm, path),
+    healthStatus: healthOnLoad(healthMemory, o2Ppm, path, type),
   };
 
   // ── Cross-checks ──
@@ -797,16 +810,17 @@ function checkHeadspace(headspaceMl: number, standingWaterMm: number, sealed: bo
 const SEVERITY: Readonly<Record<HealthStatus, number>> = { optimal: 0, hypoxic_torpor: 1, lethal_anoxia: 2 };
 
 /**
- * The animals' health on load. Inside the 2–3 % and 12–13 % O₂ bands it
- * depends on history (hysteresis), so the save keeps the engine's memory of it;
- * here it is checked against O₂. The animals can never be better off than O₂
- * allows (e.g. "optimal" under 12 %). They can be worse off for a moment: a
+ * The animals' health on load. Inside the jar's coma and torpor bands (in the
+ * moss jar, 2–3 % and 12–13 % O₂) it depends on history (hysteresis), so the
+ * save keeps the engine's memory of it; here it is checked against O₂ and the
+ * jar's own thresholds. The animals can never be better off than O₂ allows
+ * (e.g. "optimal" under 12 % in the moss jar). They can be worse off for a moment: a
  * syphon or the cork coming out lets room air in between two steps, and the
  * engine re-evaluates health at the next step — keeping the memory as it was
  * makes a reloaded jar take exactly that step.
  */
-function healthOnLoad(memory: HealthStatus, o2Ppm: number, path: string): HealthStatus {
-  const floor = classifyHealth(o2Ppm);
+function healthOnLoad(memory: HealthStatus, o2Ppm: number, path: string, jar: JarType): HealthStatus {
+  const floor = classifyHealth(o2Ppm, jar.animals.oxygen);
   if (SEVERITY[memory] < SEVERITY[floor]) {
     throw reject(`${path}.healthMemory "${memory}" is impossible with O₂ at ${o2Ppm} ppm (at least "${floor}")`);
   }
@@ -964,7 +978,8 @@ function readSpringtail(raw: unknown, index: number, path: string, jar: JarType)
   const o = asRecord(raw, path);
   const id = integerAt(o, 'id', path, index, index);
   const home = oneOf(o, 'home', path, SPRINGTAIL_HOMES);
-  if (home !== springtailHome(index)) throw reject(`${path}.home must be "${springtailHome(index)}" for springtail ${index}`);
+  const expected = springtailHome(index, jar.animals);
+  if (home !== expected) throw reject(`${path}.home must be "${expected}" for springtail ${index}`);
   const zone = oneOf(o, 'zone', path, SPRINGTAIL_ZONES);
   if (!ZONES_FOR_HOME[home].includes(zone)) throw reject(`${path}: a springtail living in the ${home} cannot be in the ${zone}`);
   const side = oneOf(o, 'side', path, [-1, 1] as const);

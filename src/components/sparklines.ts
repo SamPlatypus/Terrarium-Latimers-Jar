@@ -13,8 +13,8 @@
  */
 import {
   CO2_COMPENSATION_PPM,
+  CUSHION_CO2_COMPENSATION_PPM,
   CONDENSATE_MAX_ML,
-  HYPOXIC_TORPOR_ENTER_O2_PPM,
   MINUTES_PER_HOUR,
 } from '../simulation/constants';
 import type { TerrariumState } from '../simulation/engine';
@@ -112,6 +112,7 @@ export const METRICS: readonly MetricDef[] = [
       { value: 400, label: 'outdoor 400' },
       // The moss's compensation point: a CAM succulent draws CO₂ far lower at night.
       { value: CO2_COMPENSATION_PPM, label: `compensation ${CO2_COMPENSATION_PPM}`, jars: ['classic'] },
+      { value: CUSHION_CO2_COMPENSATION_PPM, label: `compensation ${CUSHION_CO2_COMPENSATION_PPM}`, jars: ['alpine'] },
     ],
     minSpan: 40,
   },
@@ -121,7 +122,11 @@ export const METRICS: readonly MetricDef[] = [
     unit: '%',
     read: (s) => s.o2Ppm / 1e4,
     format: (v) => v.toFixed(2),
-    references: [{ value: HYPOXIC_TORPOR_ENTER_O2_PPM / 1e4, label: `hypoxia ${HYPOXIC_TORPOR_ENTER_O2_PPM / 1e4}` }],
+    // Where the animals go still: the alpine jar's cold-tolerant springtails hold out longer.
+    references: (['classic', 'desert', 'alpine'] as const).map((id) => {
+      const percent = jarType(id).animals.oxygen.torporEnterPpm / 1e4;
+      return { value: percent, label: `hypoxia ${percent}`, jars: [id] };
+    }),
     minSpan: 0.1,
   },
   {
@@ -150,7 +155,7 @@ export const METRICS: readonly MetricDef[] = [
     read: (s) => hydrologyOf(s.soilWaterMm, s.standingWaterMm, jarType(s.jarType)).levelCm,
     format: (v) => (Math.abs(v) < 0.05 ? '0.0' : `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(1)}`),
     references: [
-      { value: 0, label: 'soil surface', jars: ['classic'] },
+      { value: 0, label: 'soil surface', jars: ['classic', 'alpine'] },
       { value: 0, label: 'gravel surface', jars: ['desert'] },
     ],
     minSpan: 0.5,

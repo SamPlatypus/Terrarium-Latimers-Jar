@@ -466,3 +466,112 @@ export const BURROW_X0_CM = 4.3;
 export const BURROW_X1_CM = 6.95;
 export const BURROW_DEPTH_CM = 0.55;
 export const BURROW_RAMP_CM = 0.7;
+
+// ─── Alpine jar (Phase 5b) ───────────────────────────────────────────────────
+//
+// PROVISIONAL. Every rate, threshold and temperature below is a modelling
+// assumption chosen to give a plausible cool, damp jar, not a sourced value.
+// They are listed in the README under "Alpine jar assumptions"; change them
+// there too.
+
+/**
+ * PROVISIONAL. The alpine jar stands somewhere cool, such as an unheated room:
+ * 6–12 °C at the glass, warmest mid-afternoon as in the moss jar, and never
+ * near freezing.
+ */
+export const ALPINE_MEAN_TEMP_C = 9;
+export const ALPINE_TEMP_AMPLITUDE_C = 3;
+/** PROVISIONAL. The substrate damps the swing by the same share as in the moss jar (1.4 of 2 °C), with the same 2-hour lag. */
+export const ALPINE_SUBSTRATE_TEMP_AMPLITUDE_C = 2.1;
+/** PROVISIONAL. The cool room's air, met through an open neck: 9 °C and 70 % relative humidity. */
+export const ALPINE_ROOM_AIR_TEMP_C = 9;
+export const ALPINE_ROOM_AIR_RELATIVE_HUMIDITY = 70;
+
+/** PROVISIONAL. Strata, floor up (cm): gravel, then a gritty mineral soil, then a thin organic layer. */
+export const ALPINE_GRAVEL_CM = 1.8;
+export const ALPINE_ORGANIC_CM = 0.8;
+export const ALPINE_GRIT_CM = SUBSTRATE_DEPTH_CM - ALPINE_GRAVEL_CM - ALPINE_ORGANIC_CM; // ≈ 4.45 cm
+/** PROVISIONAL. Pore space of each stratum (volume fraction). */
+export const ALPINE_GRAVEL_POROSITY = 0.4;
+export const ALPINE_GRIT_POROSITY = 0.42;
+export const ALPINE_ORGANIC_POROSITY = 0.7;
+/** PROVISIONAL. Water each stratum holds against gravity (volume fraction): the grit drains fast and keeps little. */
+export const ALPINE_GRAVEL_FIELD_CAPACITY = 0.04;
+export const ALPINE_GRIT_FIELD_CAPACITY = 0.15;
+export const ALPINE_ORGANIC_FIELD_CAPACITY = 0.4;
+/** PROVISIONAL. Water in the substrate when the jar is set up (mm over the bore; field capacity is ≈ 10.6 mm). */
+export const ALPINE_BASELINE_SOIL_WATER_MM = 9;
+/** PROVISIONAL. The thin organic layer keeps the surface as damp to the air as the moss jar's (mm). */
+export const ALPINE_SURFACE_DRYING_SCALE_MM = 1;
+/** PROVISIONAL. Bare grit and a cushion trade vapour with the air half as readily as a moss carpet. */
+export const ALPINE_SURFACE_VAPOR_CONDUCTANCE = 0.5;
+/** PROVISIONAL. Pouring stops once water stands this deep (mm), as in the moss jar. */
+export const ALPINE_MAX_STANDING_WATER_MM = 60;
+
+/** PROVISIONAL. The jar starts sealed, its air humid and a little dew on the glass. */
+export const ALPINE_BASELINE_CO2_PPM = 860;
+export const ALPINE_BASELINE_O2_PPM = 209_500;
+export const ALPINE_BASELINE_RELATIVE_HUMIDITY = 95;
+export const ALPINE_BASELINE_CONDENSATE_ML = 0.2;
+/** PROVISIONAL. Dead leaves in the cushion and the organic layer (g dry): about what the cold decomposers break down as fast as the cushion sheds. */
+export const ALPINE_BASELINE_DETRITUS_G = 1.3;
+/** PROVISIONAL. Decomposers work from this much substrate water… */
+export const ALPINE_DECOMPOSITION_DRY_LIMIT_MM = 1.5;
+/** PROVISIONAL. …and are unrestricted above this (mm). */
+export const ALPINE_DECOMPOSITION_MOIST_OPTIMUM_MM = 7;
+
+// The cushion plant: a mossy saxifrage (Saxifraga hypnoides). Its carbon goes
+// through the moss's C₃ photosynthesis, respiration and dieback, with these
+// rates, and is counted like the moss at 20 % dry matter.
+
+/** PROVISIONAL. Fresh mass of the cushion when the jar is set up (g): 0.8 g dry. */
+export const CUSHION_BASELINE_FRESH_G = 4;
+/** PROVISIONAL. Gross photosynthesis at saturating light and CO₂, 20 °C (µmol CO₂ g⁻¹ dry h⁻¹). */
+export const CUSHION_PHOTOSYNTHESIS_MAX = 40;
+/** PROVISIONAL. Self-shading inside the dense cushion: effective mass K·(1 − e^(−B/K)) (g dry). */
+export const CUSHION_CANOPY_SATURATION_G_DRY = 1;
+/** PROVISIONAL. Light at which photosynthesis is half its maximum (µmol m⁻² s⁻¹). */
+export const CUSHION_LIGHT_HALF_SATURATION_PPFD = 120;
+/** PROVISIONAL. No net CO₂ fixation below this (ppm)… */
+export const CUSHION_CO2_COMPENSATION_PPM = 50;
+/** PROVISIONAL. …and half-saturated this far above it (ppm). */
+export const CUSHION_CO2_HALF_SATURATION_PPM = 400;
+/** PROVISIONAL. Wilting below this much substrate water and fully turgid above the next (mm). */
+export const CUSHION_WILTING_POINT_MM = 3;
+export const CUSHION_OPTIMAL_SOIL_WATER_MM = 7;
+/** PROVISIONAL. Maintenance respiration at 20 °C (µmol CO₂ g⁻¹ dry h⁻¹). */
+export const CUSHION_RESPIRATION = 2;
+/** PROVISIONAL. Leaves die back into the cushion about once every three years. */
+export const CUSHION_TURNOVER_DAYS = 1095;
+/** PROVISIONAL. Dieback multiplier at full wilting, and respiration share when dormant, as for the moss. */
+export const CUSHION_DROUGHT_SENESCENCE_FACTOR = 2;
+export const CUSHION_DORMANT_RESPIRATION_FRACTION = 0.1;
+/** The cushion's height and width at its baseline size, and where it stands (cm from the inner left wall): layout only. */
+export const CUSHION_HEIGHT_CM = 1.5;
+export const CUSHION_WIDTH_CM = 4.2;
+export const CUSHION_X_CM = 3.1;
+
+// The animals: springtails only (Folsomia quadrioculata), no woodlice.
+
+/** PROVISIONAL. 36 springtails. */
+export const ALPINE_SPRINGTAIL_COUNT = 36;
+/** PROVISIONAL. Smaller than the moss jar's springtails, so a little less routine respiration each (µmol O₂ h⁻¹ at 20 °C). */
+export const ALPINE_SPRINGTAIL_RESPIRATION_UMOL_PER_HOUR = 0.003;
+/** PROVISIONAL. Where they live: 14 on the surface, 16 down in the grit's pores, the other 6 on the glass. */
+export const ALPINE_SPRINGTAILS_ON_SURFACE = 14;
+export const ALPINE_SPRINGTAILS_IN_SOIL = 16;
+/**
+ * PROVISIONAL. The springtails' torpor and coma thresholds: in the cold they
+ * need less oxygen, so they stay active down to 10 % O₂ (recovering above
+ * 11 %) and fall into an anoxic coma only below 1.5 % (recovering above 2.5 %).
+ * The moss jar's animals use 12/13 % and 2/3 %.
+ */
+export const ALPINE_TORPOR_ENTER_O2_PPM = 100_000;
+export const ALPINE_TORPOR_EXIT_O2_PPM = 110_000;
+export const ALPINE_COMA_ENTER_O2_PPM = 15_000;
+export const ALPINE_COMA_EXIT_O2_PPM = 25_000;
+
+/** The lichen-crusted stone on the surface (cm): scenery, with no burrow under it. Layout only. */
+export const LICHEN_STONE_X0_CM = 5.9;
+export const LICHEN_STONE_X1_CM = 8.85;
+export const LICHEN_STONE_HEIGHT_CM = 1.25;

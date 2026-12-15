@@ -18,15 +18,16 @@
  *
  * Each kind of jar has its own cards (GUIDE_ORDERS): the moss jar's pill bugs,
  * springtails, moss, soil and drainage layers; the desert jar's woodlouse,
- * succulent, stone and burrow, sand and gravel, and its "Too humid" status.
- * The rest (leaf litter, standing water, dew, air, cork) are in both, and a
- * card whose "What it is" would be wrong in the desert jar has its own
- * sentences there (whatIn).
+ * succulent, stone and burrow, sand and gravel, and its "Too humid" status;
+ * the alpine jar's springtail, cushion plant, lichen, soil and "The cold".
+ * The rest (leaf litter, standing water, dew, air, cork) are in every jar,
+ * and a card whose "What it is" would be wrong in a jar has its own sentences
+ * there (whatIn), as one whose "In this model" would be has its own note
+ * (modelIn).
  */
 import {
+  ALPINE_SPRINGTAIL_COUNT,
   CO2_COMPENSATION_PPM,
-  HYPOXIC_TORPOR_ENTER_O2_PPM,
-  HYPOXIC_TORPOR_EXIT_O2_PPM,
   ISOPOD_DROWNING_MINUTES,
   LETHAL_ANOXIA_EXIT_O2_PPM,
   ROOM_AIR_CO2_PPM,
@@ -34,6 +35,7 @@ import {
 } from '../simulation/constants';
 import {
   decomposerMoisture,
+  glassTemperatureC,
   mossTurgor,
   storedAcidFraction,
   succulentHydration,
@@ -41,8 +43,8 @@ import {
   type Environment,
   type TerrariumState,
 } from '../simulation/engine';
-import { desertLayer, hydrologyOf, livingLayer, submergedFraction, type Hydrology } from '../simulation/habitat';
-import { DESERT_JAR, isTooHumid, jarType, type JarType, type JarTypeId } from '../simulation/jarTypes';
+import { alpineLayer, desertLayer, hydrologyOf, livingLayer, submergedFraction, type Hydrology } from '../simulation/habitat';
+import { ALPINE_JAR, DESERT_JAR, isTooHumid, jarType, type JarType, type JarTypeId } from '../simulation/jarTypes';
 import {
   FLOOD_ALERT_DEPTH_CM,
   ISOPOD_GLASS_REACH_CM,
@@ -71,8 +73,13 @@ export type GuideEntryId =
   | 'succulent'
   | 'stone'
   | 'sand'
-  | 'humid';
-export type AnimalEntryId = 'pillbug' | 'springtail' | 'woodlouse';
+  | 'humid'
+  | 'alpineSpringtail'
+  | 'cushion'
+  | 'lichen'
+  | 'alpineSoil'
+  | 'cold';
+export type AnimalEntryId = 'pillbug' | 'springtail' | 'woodlouse' | 'alpineSpringtail';
 export type PlaceEntryId = Exclude<GuideEntryId, AnimalEntryId>;
 
 /** What a card is about: a particular animal (followed by its id), or a part of the jar. */
@@ -81,11 +88,12 @@ export type GuideTarget = { readonly entry: AnimalEntryId; readonly id: number }
 /**
  * Each jar's cards, in index order: the animals, then the jar from the top of
  * the living layer down, then the air and the cork (the desert jar's "Too
- * humid" status goes with its air).
+ * humid" status and the alpine jar's "The cold" go with its air).
  */
 export const GUIDE_ORDERS: Readonly<Record<JarTypeId, readonly GuideEntryId[]>> = {
   classic: ['pillbug', 'springtail', 'moss', 'litter', 'water', 'soil', 'drainage', 'dew', 'air', 'cork'],
   desert: ['woodlouse', 'succulent', 'stone', 'litter', 'water', 'sand', 'dew', 'air', 'humid', 'cork'],
+  alpine: ['alpineSpringtail', 'cushion', 'lichen', 'litter', 'water', 'alpineSoil', 'dew', 'air', 'cold', 'cork'],
 };
 
 /** The moss jar's cards: the guide of every version before the desert jar. */
@@ -94,11 +102,23 @@ export const GUIDE_ORDER: readonly GuideEntryId[] = GUIDE_ORDERS.classic;
 /** Every card in any jar. */
 export const GUIDE_ENTRY_IDS: readonly GuideEntryId[] = [...new Set(Object.values(GUIDE_ORDERS).flat())];
 
-/** The isopod's card in each kind of jar: the moss jar's pill bugs, the desert jar's woodlouse. */
-export const ISOPOD_ENTRY: Readonly<Record<JarTypeId, 'pillbug' | 'woodlouse'>> = { classic: 'pillbug', desert: 'woodlouse' };
+/** The isopod's card in each kind of jar: the moss jar's pill bugs, the desert jar's woodlouse; the alpine jar has none. */
+export const ISOPOD_ENTRY: Readonly<Record<JarTypeId, 'pillbug' | 'woodlouse' | null>> = { classic: 'pillbug', desert: 'woodlouse', alpine: null };
+
+/** The springtails' card in each kind of jar: the alpine jar's are a species of their own. */
+export const SPRINGTAIL_ENTRY: Readonly<Record<JarTypeId, 'springtail' | 'alpineSpringtail'>> = {
+  classic: 'springtail',
+  desert: 'springtail',
+  alpine: 'alpineSpringtail',
+};
 
 export function isAnimal(target: GuideTarget): target is { readonly entry: AnimalEntryId; readonly id: number } {
-  return target.entry === 'pillbug' || target.entry === 'springtail' || target.entry === 'woodlouse';
+  return target.entry === 'pillbug' || target.entry === 'springtail' || target.entry === 'woodlouse' || target.entry === 'alpineSpringtail';
+}
+
+/** A card about one springtail, of either kind, followed by its id. */
+export function isSpringtail(target: GuideTarget): target is { readonly entry: 'springtail' | 'alpineSpringtail'; readonly id: number } {
+  return target.entry === 'springtail' || target.entry === 'alpineSpringtail';
 }
 
 /** A card about a woodlouse of either kind, followed by its id. */
@@ -126,6 +146,8 @@ export interface GuideEntry {
   readonly whatIn?: Partial<Record<JarTypeId, readonly string[]>>;
   /** "In this model". */
   readonly model: ModelNote;
+  /** "In this model" in a kind of jar where `model` would be wrong (the moss jar's 20 °C room in the alpine jar). */
+  readonly modelIn?: Partial<Record<JarTypeId, ModelNote>>;
 }
 
 const note = (quote: string, more?: string): ModelNote => ({ sentences: more ? [quote, more] : [quote], quote });
@@ -194,6 +216,12 @@ export const GUIDE_ENTRIES: Readonly<Record<GuideEntryId, GuideEntry>> = {
         'So the roots and leaves of a plant under water can run short of oxygen.',
         'Water clings to clean glass, so its edge curves up the wall; this curve is called a meniscus.',
       ],
+      alpine: [
+        'This water sits on top because every pore in the grit below is already full.',
+        'Oxygen spreads through water about ten thousand times more slowly than through air.',
+        'So the roots and leaves of a plant under water can run short of oxygen.',
+        'Water clings to clean glass, so its edge curves up the wall; this curve is called a meniscus.',
+      ],
     },
     model: note(
       'The soil never becomes water-repellent, however dry it gets: water stands on it only once every pore below is full.',
@@ -237,6 +265,12 @@ export const GUIDE_ENTRIES: Readonly<Record<GuideEntryId, GuideEntry>> = {
       'Temperatures are prescribed by time of day; room air for venting is a constant 20 °C.',
       'So the glass cools and warms on the same daily rhythm, whatever the weather.',
     ),
+    modelIn: {
+      alpine: note(
+        'The alpine jar’s temperatures are prescribed by time of day too, and room air for venting is a constant 9 °C at 70 % humidity.',
+        'So the glass cools and warms on the same daily rhythm, whatever the weather.',
+      ),
+    },
   },
   air: {
     name: 'Air',
@@ -250,6 +284,11 @@ export const GUIDE_ENTRIES: Readonly<Record<GuideEntryId, GuideEntry>> = {
         'The space above the soil, called the headspace, is full of air: a mix of invisible gases.',
         'Fresh air is about one-fifth oxygen, the gas animals and plants use to get energy from food.',
         'In a sealed jar, plants like the succulent put back the oxygen that animals and rotting leaves use up.',
+      ],
+      alpine: [
+        'The space above the soil, called the headspace, is full of air: a mix of invisible gases.',
+        'Fresh air is about one-fifth oxygen, the gas animals and plants use to get energy from food.',
+        'In a sealed jar, the cushion plant puts back the oxygen that animals and rotting leaves use up.',
       ],
     },
     model: note(
@@ -335,12 +374,76 @@ export const GUIDE_ENTRIES: Readonly<Record<GuideEntryId, GuideEntry>> = {
       'In a real sealed desert jar, damp air could make the succulent rot.',
     ),
   },
+  alpineSpringtail: {
+    name: 'Springtail',
+    what: [
+      'This springtail, Folsomia quadrioculata, lives in the soil of cold northern lands and high mountains.',
+      'Like other springtails, it is a tiny six-legged animal, related to insects.',
+      'It stays active in cold soil, near freezing, when many small animals have slowed right down.',
+      'Like many springtails, it eats moulds and rotting plant matter in the soil and leaf litter.',
+    ],
+    model: note(FIXED_MASSES, `So the springtails never grow or have young, and there are always ${ALPINE_SPRINGTAIL_COUNT}.`),
+  },
+  cushion: {
+    name: 'Cushion plant',
+    what: [
+      'A cushion plant grows as a low, tight dome of short shoots, packed closely together.',
+      'Its low dome stays out of the worst wind, and in sunshine it gets warmer than the air.',
+      'The jar’s plant is a mossy saxifrage: a flowering plant, not a moss, with soft, moss-like leaves.',
+      'Like other plants, it makes food from light, carbon dioxide and water, but more slowly in the cold.',
+    ],
+    model: note(
+      'The cushion plant runs on the moss’s chemistry with its own provisional rates: it never flowers, sets seed or spreads.',
+      'A real cushion plant flowers, sets seed and slowly widens its dome.',
+    ),
+  },
+  lichen: {
+    name: 'Lichen',
+    what: [
+      'A lichen is a fungus and an alga living together.',
+      'The alga makes food from light, and the fungus shelters it and soaks up water.',
+      'Lichens crust bare rock and bark in grey, yellow and orange patches, and grow very slowly.',
+      'They can dry out completely, then start growing again once rain or dew wets them.',
+    ],
+    model: note(
+      'The lichen on the stone is scenery: it takes in no carbon dioxide and gives off no oxygen.',
+      'A real lichen makes food in the light and uses oxygen, as plants do, but very slowly.',
+    ),
+  },
+  alpineSoil: {
+    name: 'Alpine soil',
+    what: [
+      'High on mountains, soil is often thin and gritty: mostly small bits of broken rock, called grit.',
+      'The gaps between the grains, called pores, are wide, so water drains through quickly.',
+      'On top lies a thin, dark layer of organic matter: crumbly, rotting bits of plants.',
+      'At the bottom, gravel, made of bigger bits of rock, leaves gaps where extra water can collect.',
+    ],
+    model: note('Water moves through the substrate instantly.', 'So the grit drains fast only in that it holds little water against gravity.'),
+  },
+  cold: {
+    name: 'The cold',
+    what: [
+      'The higher up a mountain you go, the colder the air usually gets.',
+      'Cold slows living things down, so plants make food and decomposers break down leaves more slowly.',
+      'The colder it is, the less water can stay as vapour, so dew forms more easily in cold air.',
+    ],
+    model: note(
+      'The alpine jar never freezes: its air stays between 6 and 12 °C, and frost and snow are left out.',
+      'A real mountain night can freeze the soil and coat the plants with frost.',
+    ),
+  },
 };
 
 /** "What it is" for a card in a kind of jar. */
 export function whatItIs(entry: GuideEntryId, jar: JarTypeId): readonly string[] {
   const card = GUIDE_ENTRIES[entry];
   return card.whatIn?.[jar] ?? card.what;
+}
+
+/** "In this model" for a card in a kind of jar (a drowned animal's card has its own: see modelNote). */
+export function modelFor(entry: GuideEntryId, jar: JarTypeId): ModelNote {
+  const card = GUIDE_ENTRIES[entry];
+  return card.modelIn?.[jar] ?? card.model;
 }
 
 /** "In this model" for a pill bug that has drowned… */
@@ -412,9 +515,11 @@ export function duration(minutes: number): string {
   return rest === 0 ? plural(h, 'hour', 'hours') : `${plural(h, 'hour', 'hours')} ${plural(rest, 'minute', 'minutes')}`;
 }
 
-const HYPOXIA = HYPOXIC_TORPOR_ENTER_O2_PPM / 1e4;
-const RECOVERY = HYPOXIC_TORPOR_EXIT_O2_PPM / 1e4;
-const WAKING = LETHAL_ANOXIA_EXIT_O2_PPM / 1e4;
+/** The O₂ levels (%) at which a jar's animals go still in torpor, come round from it, and wake from a coma. */
+function oxygenLimits(state: TerrariumState): { hypoxia: number; recovery: number; waking: number } {
+  const oxygen = jarType(state.jarType).animals.oxygen;
+  return { hypoxia: oxygen.torporEnterPpm / 1e4, recovery: oxygen.torporExitPpm / 1e4, waking: oxygen.comaExitPpm / 1e4 };
+}
 
 const HEALTH = { optimal: 'active', hypoxic_torpor: 'torpor', lethal_anoxia: 'coma' } as const;
 const HEALTH_WORDS = { active: 'active', torpor: 'in torpor', coma: 'in an anoxic coma' } as const;
@@ -422,13 +527,14 @@ const HEALTH_WORDS = { active: 'active', torpor: 'in torpor', coma: 'in an anoxi
 /** How the air is treating an animal, in words that never call a coma anything worse. */
 function animalAir(state: TerrariumState): string {
   const o2 = percent(state.o2Ppm);
+  const { hypoxia, recovery, waking } = oxygenLimits(state);
   switch (state.healthStatus) {
     case 'optimal':
       return `Oxygen is ${o2} of the air: ${state.o2Ppm >= 150_000 ? 'plenty' : 'still enough'} to stay active.`;
     case 'hypoxic_torpor':
-      return `Oxygen is only ${o2}, below the ${HYPOXIA} % needed to stay active, so it has gone still in torpor to save energy. It will wake once oxygen passes ${RECOVERY} %.`;
+      return `Oxygen is only ${o2}, below the ${hypoxia} % needed to stay active, so it has gone still in torpor to save energy. It will wake once oxygen passes ${recovery} %.`;
     case 'lethal_anoxia':
-      return `Oxygen is only ${o2}, so it is in an anoxic coma: still, and not breathing. It can recover once oxygen passes ${WAKING} %.`;
+      return `Oxygen is only ${o2}, so it is in an anoxic coma: still, and not breathing. It can recover once oxygen passes ${waking} %.`;
   }
 }
 
@@ -549,19 +655,27 @@ function woodlouseNow(iso: Isopod, title: string, snap: GuideSnapshot): LiveText
 
 function springtailNow(st: Springtail, title: string, snap: GuideSnapshot): LiveText {
   const { state } = snap;
+  const alpine = jarType(state.jarType).plant.kind === 'cushion';
   const rafting = st.zone === 'water';
   const afloat = snap.world.springtails.filter((other) => other.zone === 'water').length;
   const place = rafting
     ? `Water covers its home, so it floats on the surface, kept dry by its water-repelling skin. ${plural(afloat, 'springtail is', 'springtails are')} afloat.`
     : st.zone === 'soil'
-      ? 'It is down in the soil, among the air-filled pores.'
+      ? alpine
+        ? 'It is down in the grit, among the air-filled pores.'
+        : 'It is down in the soil, among the air-filled pores.'
       : st.zone === 'glass'
         ? 'It is on the glass wall.'
-        : 'It is on the moss and leaf litter.';
+        : alpine
+          ? 'It is on the surface, among the leaf litter.'
+          : 'It is on the moss and leaf litter.';
+  // In the alpine jar, the cold it stays active in.
+  const cold =
+    alpine && state.healthStatus === 'optimal' ? ` The air is only ${celsius(snap.env.airTempC)}, but this springtail stays active in the cold.` : '';
   const health = HEALTH[state.healthStatus];
   const category = health === 'active' && rafting ? 'rafting' : health;
   return live(
-    `${st.hop ? 'It just sprang into the air with its furcula! ' : ''}${place} ${animalAir(state)}`,
+    `${st.hop ? 'It just sprang into the air with its furcula! ' : ''}${place}${cold} ${animalAir(state)}`,
     category,
     `${title}: ${category === 'rafting' ? 'floating on the water' : HEALTH_WORDS[health]}.`,
   );
@@ -600,7 +714,9 @@ function litterNow(snap: GuideSnapshot, water: Hydrology, jar: JarType): LiveTex
   const litterCm =
     plant.kind === 'succulent'
       ? desertLayer(state.detritusGrams, state.succulentDryGrams, plant.heightCm, succulentHydration(state, plant)).litterCm
-      : livingLayer(state.detritusGrams, state.mossBiomassGrams).litterCm;
+      : plant.kind === 'cushion'
+        ? alpineLayer(state.detritusGrams, state.mossBiomassGrams, plant.heightCm).litterCm
+        : livingLayer(state.detritusGrams, state.mossBiomassGrams).litterCm;
   const aeration = 1 - submergedFraction(water.standingCm, 0, litterCm);
   const amount = `There are ${state.detritusGrams.toFixed(2)} g of leaf litter. `;
   if (aeration < 0.5) {
@@ -673,12 +789,12 @@ function waterNow(snap: GuideSnapshot, water: Hydrology, jar: JarType): LiveText
     .map(([n, a, b]) => ` ${plural(n, a, b)}.`)
     .join('');
   const over = water.standingCm > snap.habitat.canopyTop;
-  const desert = jar.plant.kind === 'succulent';
-  const surface = desert ? 'gravel' : 'soil';
-  const plant = desert ? 'succulent' : 'moss';
+  const kind = jar.plant.kind;
+  const surface = kind === 'succulent' ? 'gravel' : 'soil';
+  const plant = kind === 'succulent' ? 'succulent' : kind === 'cushion' ? 'cushion plant' : 'moss';
   return live(
     `Water stands ${cm(water.standingCm)} deep over the ${surface} (${ml(water.standingMl)})${over ? `, over the top of the ${plant}` : ''}. The leaf litter under it has stopped decaying.${animals}`,
-    over ? (desert ? 'over-plant' : 'over-moss') : 'standing',
+    over ? (kind === 'moss' ? 'over-moss' : 'over-plant') : 'standing',
     over ? `Standing water: over the ${plant}.` : `Standing water: on the ${surface}.`,
   );
 }
@@ -698,12 +814,13 @@ function dewNow(snap: GuideSnapshot, jar: JarType): LiveText {
 
 function airNow(snap: GuideSnapshot): LiveText {
   const { state, sealed } = snap;
+  const { hypoxia, waking } = oxygenLimits(state);
   const band = state.healthStatus === 'optimal' ? 'fresh' : state.healthStatus === 'hypoxic_torpor' ? 'low' : 'very-low';
   const animals =
     band === 'low'
-      ? ` Oxygen is below ${HYPOXIA} %, so the animals have gone still in torpor to save energy.`
+      ? ` Oxygen is below ${hypoxia} %, so the animals have gone still in torpor to save energy.`
       : band === 'very-low'
-        ? ` Oxygen is almost gone, so the animals are in an anoxic coma. They can recover if it passes ${WAKING} %.`
+        ? ` Oxygen is almost gone, so the animals are in an anoxic coma. They can recover if it passes ${waking} %.`
         : '';
   return live(
     `Oxygen: ${percent(state.o2Ppm)}. Carbon dioxide: ${ppm(state.co2Ppm)} (parts per million). Humidity: ${Math.round(state.relativeHumidity)} %. ` +
@@ -829,6 +946,94 @@ function humidNow(snap: GuideSnapshot, jar: JarType): LiveText {
   );
 }
 
+/** The cushion plant: making food by day, slowly in the cold, or wilting, flooded or in the dark. */
+function cushionNow(snap: GuideSnapshot, water: Hydrology, jar: JarType): LiveText {
+  const { state } = snap;
+  const plant = jar.plant;
+  if (plant.kind !== 'cushion' || state.mossBiomassGrams <= 0) return live('There is no cushion plant in this jar.', 'missing', 'Cushion plant: not here.');
+  const layer = alpineLayer(state.detritusGrams, state.mossBiomassGrams, plant.heightCm);
+  const under = water.standingCm > 0 ? submergedFraction(water.standingCm, 0, layer.plantTopCm) : 0;
+  const amount = ` There are ${state.mossBiomassGrams.toFixed(2)} g of cushion plant.`;
+  const co2 = ` Carbon dioxide, the gas it feeds on, is at ${ppm(state.co2Ppm)} (parts per million of the air).`;
+  if (under >= 0.5) {
+    return live(
+      `Water covers ${Math.round(under * 100)} % of it. Under water it swaps gases very slowly, so it makes much less food.${amount}`,
+      'submerged',
+      'Cushion plant: under water.',
+    );
+  }
+  if (mossTurgor(state.soilWaterMm, plant) < 0.5) {
+    return live(`The soil is drying out, so the cushion plant is wilting and making less food.${amount}`, 'dry', 'Cushion plant: drying out.');
+  }
+  if (snap.env.daylight * snap.lightLevel <= 0.02) {
+    return live(
+      `${snap.lightLevel === 0 ? 'The jar is in the dark' : 'It is night'}, so the cushion plant makes no food, but it still uses a little oxygen.${co2}${amount}`,
+      'dark',
+      'Cushion plant: in the dark.',
+    );
+  }
+  return live(
+    `It is light, so the cushion plant is making food and giving off oxygen, but slowly: its leaves are only ${celsius(snap.env.airTempC)}.${co2}${amount}`,
+    'growing',
+    'Cushion plant: making food.',
+  );
+}
+
+/** The lichen on the stone: scenery, but what a real one would be doing now. */
+function lichenNow(snap: GuideSnapshot, water: Hydrology, jar: JarType): LiveText {
+  const stone = jar.lichenStone;
+  if (!stone) return live('There is no lichen in this jar.', 'missing', 'Lichen: not here.');
+  const patches = 'The lichen crusts the stone in grey, yellow and orange patches.';
+  const scenery = 'This one is scenery: it trades no gases with the air in the jar.';
+  if (water.standingCm >= stone.heightCm * 0.5) {
+    const covered = Math.min(100, Math.round((water.standingCm / stone.heightCm) * 100));
+    return live(`Water covers ${covered >= 100 ? 'all' : `${covered} %`} of the stone and its lichen. ${scenery}`, 'underwater', 'Lichen: under water.');
+  }
+  if (snap.env.daylight * snap.lightLevel > 0.02) {
+    return live(`${patches} It is light, so a real lichen could be making a little food now. ${scenery}`, 'light', 'Lichen: in the light.');
+  }
+  return live(`${patches} It is dark, so a real lichen would make no food now. ${scenery}`, 'dark', 'Lichen: in the dark.');
+}
+
+/** The alpine soil: how wet the grit is, whether water has drained to the gravel, and how cold it is. */
+function alpineSoilNow(snap: GuideSnapshot, water: Hydrology, jar: JarType): LiveText {
+  const filled = `Water fills ${Math.round(water.soilSaturation * 100)} % of the pores in the grit`;
+  const cold = ` The soil is ${celsius(snap.env.substrateTempC)}, so its decomposers work slowly.`;
+  if (water.standingCm > 0 || water.soilSaturation >= 0.995) {
+    return live(`${filled}. With no air left between the grains, the decay in it has stopped.`, 'saturated', 'Alpine soil: full of water.');
+  }
+  if (water.stratum !== 'none') {
+    return live(
+      `${filled}. Extra water has drained down to the gravel at the bottom: ${ml(water.freeMl)}, ${cm(water.tableCm)} deep.${cold}`,
+      'draining',
+      'Alpine soil: water in the gravel.',
+    );
+  }
+  const plant = jar.plant;
+  if (plant.kind === 'cushion' && snap.state.soilWaterMm < plant.wiltingPointMm) {
+    return live(`${filled}: it is very dry, and the cushion plant is wilting.`, 'dry', 'Alpine soil: very dry.');
+  }
+  return live(`${filled}. The rest hold air, so roots and the life in the soil can breathe.${cold}`, 'moist', 'Alpine soil: moist.');
+}
+
+/** The cold: how cool the jar is now, which way it is going, and what that does to the vapour. */
+function coldNow(snap: GuideSnapshot, jar: JarType): LiveText {
+  const { state, env } = snap;
+  const { climate } = jar;
+  const low = climate.meanTempC - climate.glassAmplitudeC;
+  const high = climate.meanTempC + climate.glassAmplitudeC;
+  // Which way the glass is heading over the next quarter of an hour.
+  const warming = glassTemperatureC(env.phase + 0.01, climate) > env.glassTempC;
+  const humidity = Math.round(state.relativeHumidity);
+  return live(
+    `The air in the jar is ${celsius(env.airTempC)} and the glass ${celsius(env.glassTempC)}, and both are ${warming ? 'warming' : 'cooling'}. ` +
+      `Each day they swing between ${int.format(low)} and ${int.format(high)} °C, and never reach freezing. ` +
+      `Humidity is ${humidity} %: in air this cold, the vapour is close to its limit, so dew forms easily on the glass.`,
+    warming ? 'warming' : 'cooling',
+    `The cold: the jar is ${warming ? 'warming up' : 'cooling down'}.`,
+  );
+}
+
 function corkNow(snap: GuideSnapshot): LiveText {
   return snap.sealed
     ? live('The cork is in: no air or moisture gets in or out, so everything the jar needs is recycled inside it.', 'sealed', 'Cork: in.')
@@ -840,7 +1045,12 @@ function corkNow(snap: GuideSnapshot): LiveText {
 }
 
 /** Animals whose cards carry a number, because a jar has several: not the desert jar's one woodlouse. */
-const NUMBERED: Readonly<Record<AnimalEntryId, boolean>> = { pillbug: true, springtail: true, woodlouse: DESERT_JAR.animals.isopods > 1 };
+const NUMBERED: Readonly<Record<AnimalEntryId, boolean>> = {
+  pillbug: true,
+  springtail: true,
+  woodlouse: DESERT_JAR.animals.isopods > 1,
+  alpineSpringtail: ALPINE_JAR.animals.springtails > 1,
+};
 
 /** A card's heading: an animal's name and number, or the part of the jar. */
 export function cardTitle(target: GuideTarget): string {
@@ -863,12 +1073,21 @@ export function liveText(target: GuideTarget, snap: GuideSnapshot): LiveText {
       const iso = snap.world.isopods.find((candidate) => candidate.id === target.id);
       return iso ? woodlouseNow(iso, title, snap) : live('This woodlouse is not in this jar.', 'missing', `${title}: not here.`);
     }
-    case 'springtail': {
+    case 'springtail':
+    case 'alpineSpringtail': {
       const st = snap.world.springtails.find((candidate) => candidate.id === target.id);
       return st ? springtailNow(st, title, snap) : live('This springtail is not in this jar.', 'missing', `${title}: not here.`);
     }
     case 'moss':
       return mossNow(snap, water);
+    case 'cushion':
+      return cushionNow(snap, water, jar);
+    case 'lichen':
+      return lichenNow(snap, water, jar);
+    case 'alpineSoil':
+      return alpineSoilNow(snap, water, jar);
+    case 'cold':
+      return coldNow(snap, jar);
     case 'succulent':
       return succulentNow(snap, water, jar);
     case 'stone':
@@ -898,14 +1117,14 @@ export function liveText(target: GuideTarget, snap: GuideSnapshot): LiveText {
 const drownedTarget = (target: GuideTarget, world: FaunaWorld): boolean =>
   isIsopod(target) && world.isopods.some((iso) => iso.id === target.id && iso.mode === 'drowned');
 
-/** "In this model" for the card: a drowned pill bug or woodlouse has its own. */
-export function modelNote(target: GuideTarget, world: FaunaWorld): ModelNote {
+/** "In this model" for the card in a kind of jar: a drowned pill bug or woodlouse has its own. */
+export function modelNote(target: GuideTarget, world: FaunaWorld, jar: JarTypeId = 'classic'): ModelNote {
   if (drownedTarget(target, world)) return target.entry === 'woodlouse' ? DROWNED_WOODLOUSE_MODEL : DROWNED_MODEL;
-  return GUIDE_ENTRIES[target.entry].model;
+  return modelFor(target.entry, jar);
 }
 
 /** The Guide index's label for an entry, or for one pill bug or woodlouse. */
 export function indexLabel(target: GuideTarget, world: FaunaWorld): string {
   if (isIsopod(target)) return drownedTarget(target, world) ? `${cardTitle(target)} (drowned)` : cardTitle(target);
-  return target.entry === 'springtail' ? 'Springtails' : GUIDE_ENTRIES[target.entry].name;
+  return isSpringtail(target) ? 'Springtails' : GUIDE_ENTRIES[target.entry].name;
 }

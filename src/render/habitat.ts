@@ -11,14 +11,17 @@
  *
  * The desert jar has no moss: its habitat is the gravel surface with a few
  * dry leaves, the succulent rosette, and the flat stone with the woodlouse's
- * burrow beneath it.
+ * burrow beneath it. Nor has the alpine jar: its springtails walk the thin
+ * organic layer over the grit, beside the cushion plant and the lichen stone.
  */
 import { BASELINE_SOIL_WATER_MM, JAR_INNER_DIAMETER_CM } from '../simulation/constants';
-import { succulentHydration, type TerrariumState } from '../simulation/engine';
+import { mossTurgor, succulentHydration, type TerrariumState } from '../simulation/engine';
 import {
   MOSS_CUSHION_MAX_LIFT,
   MOSS_CUSHION_MIN_LIFT,
   MOSS_DOME_PEAK,
+  alpineLayer,
+  cushionScale,
   desertLayer,
   hydrologyOf,
   litterThicknessCm,
@@ -106,6 +109,26 @@ export interface HabitatRosette {
   readonly hydration: number;
 }
 
+/** The alpine jar's cushion plant: where it stands and how big it is drawn now (cm). */
+export interface HabitatCushion {
+  readonly x: number;
+  readonly halfWidth: number;
+  /** Top of the cushion above the surface. */
+  readonly top: number;
+  /** Its size relative to the baseline plant (1 at the start). */
+  readonly scale: number;
+  /** How turgid it is: 0 wilted, 1 fully turgid. */
+  readonly turgor: number;
+}
+
+/** A stone lying on the surface with no burrow under it: the alpine jar's lichen-crusted stone (cm). */
+export interface HabitatStone {
+  readonly x0: number;
+  readonly x1: number;
+  /** Top of the stone above the surface. */
+  readonly top: number;
+}
+
 export interface Habitat {
   /** Which kind of jar this is. */
   readonly jarType: JarTypeId;
@@ -128,8 +151,12 @@ export interface Habitat {
   readonly flooded: boolean;
   /** The stone and burrow, in the desert jar; null in the moss jar. */
   readonly shelter: HabitatShelter | null;
-  /** The succulent, in the desert jar; null in the moss jar. */
+  /** The succulent, in the desert jar; null elsewhere. */
   readonly rosette: HabitatRosette | null;
+  /** The cushion plant, in the alpine jar; null elsewhere. */
+  readonly cushion: HabitatCushion | null;
+  /** The lichen-crusted stone, in the alpine jar; null elsewhere. */
+  readonly lichenStone: HabitatStone | null;
   /** Whether the surface is too dry for the woodlouse to come out (desert jar; always false in the moss jar). */
   readonly surfaceDry: boolean;
 }
@@ -145,6 +172,7 @@ const WOODLOUSE_HALF_LENGTH_CM = 0.675;
 export function habitatFor(state: HabitatSource): Habitat {
   const jar = state.jarType === undefined ? CLASSIC_JAR : jarType(state.jarType);
   if (jar.plant.kind === 'succulent') return desertHabitat(state, jar);
+  if (jar.plant.kind === 'cushion') return alpineHabitat(state, jar);
   const layer = livingLayer(state.detritusGrams, state.mossBiomassGrams);
   const water = hydrologyOf(state.soilWaterMm ?? BASELINE_SOIL_WATER_MM, state.standingWaterMm ?? 0);
   return {
@@ -160,6 +188,8 @@ export function habitatFor(state: HabitatSource): Habitat {
     flooded: water.standingCm > 0,
     shelter: null,
     rosette: null,
+    cushion: null,
+    lichenStone: null,
     surfaceDry: false,
   };
 }
@@ -221,7 +251,50 @@ function desertHabitat(state: HabitatSource, jar: JarType): Habitat {
       scale,
       hydration,
     },
+    cushion: null,
+    lichenStone: null,
     surfaceDry: jar.surfaceDryBelowMm !== null && water.standingCm <= 0 && soilWaterMm < jar.surfaceDryBelowMm,
+  };
+}
+
+/** The band over the organic layer where the alpine jar's surface springtails walk (cm). */
+const ALPINE_SURFACE_BAND_CM = 0.12;
+
+function alpineHabitat(state: HabitatSource, jar: JarType): Habitat {
+  const plant = jar.plant;
+  if (plant.kind !== 'cushion') throw new Error('alpineHabitat needs a cushion plant');
+  const soilWaterMm = state.soilWaterMm ?? jar.start.soilWaterMm;
+  const water = hydrologyOf(soilWaterMm, state.standingWaterMm ?? 0, jar);
+  const freshGrams = state.mossBiomassGrams;
+  const layer = alpineLayer(state.detritusGrams, freshGrams, plant.heightCm);
+  const scale = cushionScale(freshGrams);
+  const stone = jar.lichenStone;
+  return {
+    jarType: jar.id,
+    width: JAR_INNER_DIAMETER_CM,
+    litterTop: layer.litterTopCm,
+    // No moss carpet: the springtails' surface is a thin band over the organic layer.
+    mossBase: layer.litterTopCm,
+    mossTop: layer.litterTopCm + ALPINE_SURFACE_BAND_CM,
+    mossHeight: 0,
+    mossCoverage: 0,
+    canopyTop: layer.plantTopCm,
+    waterLevel: water.levelCm,
+    flooded: water.standingCm > 0,
+    shelter: null,
+    rosette: null,
+    cushion:
+      freshGrams > 0
+        ? {
+            x: plant.xCm,
+            halfWidth: (plant.widthCm / 2) * scale,
+            top: layer.plantTopCm,
+            scale,
+            turgor: mossTurgor(Math.min(soilWaterMm, jar.saturationMm), plant),
+          }
+        : null,
+    lichenStone: stone ? { x0: stone.x0, x1: stone.x1, top: stone.heightCm } : null,
+    surfaceDry: false,
   };
 }
 

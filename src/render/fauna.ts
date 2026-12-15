@@ -37,6 +37,7 @@
  */
 import { ISOPOD_DROWNING_MINUTES } from '../simulation/constants';
 import type { HealthStatus } from '../simulation/engine';
+import { CLASSIC_JAR, jarType, type Animals } from '../simulation/jarTypes';
 import { burrowFloorAt, mossSurfaceAt, type Habitat, type HabitatShelter } from './habitat';
 
 /** Fauna never live faster than one simulated minute per real second. */
@@ -143,9 +144,16 @@ export const SPRINGTAIL_ZONES: readonly SpringtailZone[] = ['surface', 'soil', '
 /** Behaviour advances in sub-steps of at most this many fauna minutes. */
 export const FAUNA_SUBSTEP_MINUTES = 0.1;
 
-/** Where springtail number `index` lives: 17 over the moss and litter, 7 in the soil, the rest on the glass. */
-export function springtailHome(index: number): SpringtailHome {
-  return index < 17 ? 'surface' : index < 24 ? 'soil' : 'glass';
+/**
+ * Where springtail number `index` lives, by its jar's split: in the moss jar,
+ * 17 over the moss and litter, 7 in the soil and the rest on the glass.
+ */
+export function springtailHome(
+  index: number,
+  animals: Pick<Animals, 'springtailsOnSurface' | 'springtailsInSoil'> = CLASSIC_JAR.animals,
+): SpringtailHome {
+  const surface = animals.springtailsOnSurface;
+  return index < surface ? 'surface' : index < surface + animals.springtailsInSoil ? 'soil' : 'glass';
 }
 
 export interface Hop {
@@ -349,8 +357,9 @@ export function createFauna(isopodCount: number, springtailCount: number, habita
   }
 
   const springtails: Springtail[] = [];
+  const animals = jarType(habitat.jarType).animals;
   for (let i = 0; i < springtailCount; i++) {
-    const zone = springtailHome(i);
+    const zone = springtailHome(i, animals);
     const side: -1 | 1 = i % 2 === 0 ? -1 : 1;
     const b = springtailBounds(zone, side, habitat);
     // A few start beside the first pill bug, where the loupe first looks.

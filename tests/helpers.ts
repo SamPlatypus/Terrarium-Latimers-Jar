@@ -3,6 +3,7 @@ import {
   airTemperatureC,
   classifyHealth,
   createInitialState,
+  jarOf,
   saturationVaporUmol,
   type HealthStatus,
   type TerrariumState,
@@ -41,7 +42,7 @@ export function independentTotals(s: TerrariumState): IndependentTotals {
 
   const co2 = s.co2Ppm * umolPerPpm;
   const o2 = s.o2Ppm * umolPerPpm;
-  const vapor = (s.relativeHumidity / 100) * saturationVaporUmol(airTemperatureC(s.dayNightPhase)) * airShare;
+  const vapor = (s.relativeHumidity / 100) * saturationVaporUmol(airTemperatureC(s.dayNightPhase, jarOf(s).climate)) * airShare;
   // Water in the substrate's pores plus any standing on it.
   const soil = (s.soilWaterMm + s.standingWaterMm) * mlPerMm * waterUmolPerMl;
   const dew = s.condensedWaterMl * waterUmolPerMl;

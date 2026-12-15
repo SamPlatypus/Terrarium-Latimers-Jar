@@ -1,8 +1,9 @@
 /**
- * End-to-end checks for jar types: the "New jar" picker (by touch, mouse and
- * keyboard, asking before it replaces unsaved progress), the desert jar's
- * too-humid status, desert and moss files opening as their own kind, and the
- * desert jar's frame rate at the top speed. Run on a 390 px phone and on a
+ * End-to-end checks for jar types: the "New jar" picker with its three kinds
+ * (by touch, mouse and keyboard, asking before it replaces unsaved progress),
+ * the desert jar's too-humid status, the alpine jar's cool, sealed start,
+ * desert, alpine and moss files opening as their own kind, and the desert and
+ * alpine jars' frame rates at the top speed. Run on a 390 px phone and on a
  * desktop.
  */
 import { AxeBuilder } from '@axe-core/playwright';
@@ -11,7 +12,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 const APP = new URL('../dist/index.html', import.meta.url).href;
 
 type Debug = {
-  jarType(): 'classic' | 'desert';
+  jarType(): 'classic' | 'desert' | 'alpine';
   sealed(): boolean;
   unsaved(): boolean;
   pickerOpen(): boolean;
@@ -38,7 +39,7 @@ async function openDrawer(page: Page): Promise<void> {
 }
 
 /** "New jar" opens the picker: start a jar of this kind, replacing the old one if asked. */
-async function startNewJar(page: Page, kind: 'classic' | 'desert'): Promise<void> {
+async function startNewJar(page: Page, kind: 'classic' | 'desert' | 'alpine'): Promise<void> {
   await page.locator('#reset-jar').click();
   await expect(page.locator('#jar-picker')).toBeVisible();
   await page.locator(`#jar-type-${kind}`).check();
@@ -84,10 +85,11 @@ test.describe('the New jar picker', () => {
     await expect(dialog).toBeVisible();
     await expect(page.locator('#jar-picker-title')).toHaveText('Start a new jar');
     const options = page.locator('.picker-option');
-    await expect(options).toHaveCount(2);
+    await expect(options).toHaveCount(3);
     await expect(options.nth(0).locator('.picker-name')).toHaveText('Classic moss jar');
     await expect(options.nth(1).locator('.picker-name')).toHaveText('Desert jar');
-    for (let i = 0; i < 2; i++) {
+    await expect(options.nth(2).locator('.picker-name')).toHaveText('Alpine jar');
+    for (let i = 0; i < 3; i++) {
       await expect(options.nth(i).locator('.picker-description')).not.toBeEmpty();
       await expect(options.nth(i).locator('svg.picker-preview')).toBeVisible();
       await expectTouchSized(options.nth(i)); // the whole row is the tap target
@@ -112,6 +114,8 @@ test.describe('the New jar picker', () => {
     const before = await fingerprint(page);
     await options.nth(1).locator('.picker-name').click();
     await expect(page.locator('#jar-type-desert')).toBeChecked();
+    await options.nth(2).locator('.picker-name').click();
+    await expect(page.locator('#jar-type-alpine')).toBeChecked();
     await page.locator('#jar-picker-cancel').click();
     await expect(dialog).toBeHidden();
     await expect(page.locator('#reset-jar')).toBeFocused();
@@ -139,6 +143,12 @@ test.describe('the New jar picker', () => {
     await expect(page.locator('#jar-type-classic')).toBeFocused();
     await page.keyboard.press('ArrowDown');
     await expect(page.locator('#jar-type-desert')).toBeFocused();
+    await expect(page.locator('#jar-type-desert')).toBeChecked();
+    // On to the alpine jar, the last of the three, and back.
+    await page.keyboard.press('ArrowDown');
+    await expect(page.locator('#jar-type-alpine')).toBeFocused();
+    await expect(page.locator('#jar-type-alpine')).toBeChecked();
+    await page.keyboard.press('ArrowUp');
     await expect(page.locator('#jar-type-desert')).toBeChecked();
     await page.keyboard.press('Tab');
     await expect(page.locator('#jar-picker-cancel')).toBeFocused();
@@ -253,13 +263,61 @@ test.describe('the desert jar', () => {
     expect(await jarKind(page)).toBe('classic');
     expect(await fingerprint(page)).toBe(mossPrint);
 
-    const alpine = JSON.parse(desertText) as Record<string, unknown>;
-    alpine['jarType'] = 'alpine';
-    await importPayload(page, 'alpine.jar.json', JSON.stringify(alpine));
+    const unknown = JSON.parse(desertText) as Record<string, unknown>;
+    unknown['jarType'] = 'tropical';
+    await importPayload(page, 'tropical.jar.json', JSON.stringify(unknown));
     await expect(page.locator('#save-status')).toHaveText(
       'This jar file is for a kind of jar this version of the app doesn’t have, so it couldn’t be opened.',
     );
     expect(await fingerprint(page)).toBe(mossPrint);
+  });
+});
+
+test.describe('the alpine jar', () => {
+  const readoutNum = (page: Page, label: string): Locator =>
+    page.locator('.readout', { has: page.locator('.readout-label', { hasText: new RegExp(`^${label}$`) }) }).locator('.readout-num');
+
+  test('starts sealed by a window, cool and above freezing, with a cushion plant where the moss was', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    await open(page, 'jar=alpine&paused');
+    expect(await jarKind(page)).toBe('alpine');
+    expect(await debug(page, (d) => d.sealed())).toBe(true);
+    await openDrawer(page);
+    await expect(page.locator('#seal-switch')).toHaveAttribute('aria-checked', 'false');
+    await expect(page.locator('#light-window')).toBeChecked();
+    await expect(readoutNum(page, 'Cushion plant')).toHaveText(/^\d+\.\d\d$/);
+    await expect(page.locator('.readout-label', { hasText: /^Moss$/ })).toHaveCount(0);
+    // Through a day, the air stays between 6 and 12 °C.
+    const temps: number[] = [];
+    for (let i = 0; i < 24; i++) {
+      temps.push(Number(await readoutNum(page, 'Air').innerText()));
+      await page.locator('#step-hour').click();
+    }
+    expect(Math.min(...temps)).toBeGreaterThanOrEqual(6);
+    expect(Math.max(...temps)).toBeLessThanOrEqual(12);
+    expect(Math.max(...temps) - Math.min(...temps)).toBeGreaterThan(4);
+    await page.locator('#seal-switch').click();
+    await expect(page.locator('.control-note', { hasText: /^Open:/ })).toHaveText(/ 9 °C, 70 % RH room air\.$/);
+    expect(errors).toEqual([]);
+  });
+
+  test('an alpine file opened in a moss jar brings back the alpine jar; the picker starts one', async ({ page }) => {
+    await open(page, 'jar=alpine&paused');
+    await openDrawer(page);
+    await page.locator('#step-hour').click();
+    const alpineText = await exportedText(page);
+    const alpinePrint = await fingerprint(page);
+    await startNewJar(page, 'classic');
+    expect(await jarKind(page)).toBe('classic');
+    await importPayload(page, 'cold.jar.json', alpineText);
+    await expect(page.locator('#save-status')).toContainText('Opened');
+    expect(await jarKind(page)).toBe('alpine');
+    expect(await fingerprint(page)).toBe(alpinePrint);
+
+    await startNewJar(page, 'alpine');
+    expect(await jarKind(page)).toBe('alpine');
+    await expect(page.locator('#announcer')).toHaveText('A new alpine jar has started, sealed.');
   });
 });
 
@@ -279,19 +337,23 @@ test.describe('performance', () => {
         }),
     );
 
-  test('runs the desert jar at the top speed within 10 % of the moss jar’s frame rate', async ({ page }) => {
-    const rates: Record<'classic' | 'desert', number[]> = { classic: [], desert: [] };
+  test('runs the desert and alpine jars at the top speed within 10 % of the moss jar’s frame rate', async ({ page }) => {
+    const rates: Record<'classic' | 'desert' | 'alpine', number[]> = { classic: [], desert: [], alpine: [] };
     for (let round = 0; round < 2; round++) {
-      for (const kind of ['classic', 'desert'] as const) {
-        await open(page, `speed=1mo${kind === 'desert' ? '&jar=desert' : ''}`);
+      for (const kind of ['classic', 'desert', 'alpine'] as const) {
+        await open(page, `speed=1mo${kind === 'classic' ? '' : `&jar=${kind}`}`);
         await page.waitForTimeout(800);
         rates[kind].push(await fps(page));
       }
     }
     const classic = Math.max(...rates.classic);
     const desert = Math.max(...rates.desert);
-    console.log(`[${test.info().project.name}] fps at 1 mo/s: moss ${rates.classic.map((r) => r.toFixed(1)).join(', ')}; desert ${rates.desert.map((r) => r.toFixed(1)).join(', ')}`);
+    const alpine = Math.max(...rates.alpine);
+    const list = (kind: keyof typeof rates): string => rates[kind].map((r) => r.toFixed(1)).join(', ');
+    console.log(`[${test.info().project.name}] fps at 1 mo/s: moss ${list('classic')}; desert ${list('desert')}; alpine ${list('alpine')}`);
     expect(desert).toBeGreaterThanOrEqual(0.9 * classic);
+    expect(alpine).toBeGreaterThanOrEqual(0.9 * classic);
     expect(desert).toBeGreaterThanOrEqual(30);
+    expect(alpine).toBeGreaterThanOrEqual(30);
   });
 });

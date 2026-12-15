@@ -15,9 +15,11 @@
  *  - in the desert jar: a dry leaf (tapped on itself: they lie in front),
  *    the succulent, the stone and its burrow, the dry leaves (near them),
  *    dew and glass, cork, sand and gravel;
+ *  - in the alpine jar: the cushion plant, the lichen-crusted stone (and
+ *    4 px round it), leaf litter, dew and glass, cork, the alpine soil;
  * then the air, which catches every other tap inside the jar's outline. In
- * the desert jar the air brings its "Too humid" card with it, under "Also
- * here".
+ * the desert jar the air brings its "Too humid" card with it, and in the
+ * alpine jar "The cold", under "Also here".
  */
 import {
   corkBottomY,
@@ -36,13 +38,15 @@ import {
   type Mark,
   type Rect,
 } from '../render/jarCanvas';
-import { DESERT_DEW_FLOOR_CM, desertDecorOf, litterLeavesPx, rosetteOutline, shelterOutline } from '../render/desertScene';
+import { cushionOutline, lichenStoneOutline } from '../render/alpineScene';
+import { desertDecorOf, litterLeavesPx, rosetteOutline, shelterOutline } from '../render/desertScene';
+import { dewStyleFor } from '../render/jarCanvas';
 import { mossSurfaceAt, shelterFor, type Habitat } from '../render/habitat';
 import type { FaunaWorld } from '../render/fauna';
-import { desertLitterCm, hydrologyOf, litterThicknessCm } from '../simulation/habitat';
+import { alpineLitterCm, desertLitterCm, hydrologyOf, litterThicknessCm } from '../simulation/habitat';
 import { jarType, type JarType } from '../simulation/jarTypes';
 import type { TerrariumState } from '../simulation/engine';
-import { ISOPOD_ENTRY, type GuideEntryId, type GuideTarget, type PlaceEntryId } from './entries';
+import { ISOPOD_ENTRY, SPRINGTAIL_ENTRY, type GuideEntryId, type GuideTarget, type PlaceEntryId } from './entries';
 
 /** How far beyond its drawn body a pill bug or woodlouse, living or drowned, still opens (CSS px, each way). */
 export const PILL_BUG_REACH_PX = 8;
@@ -121,12 +125,13 @@ export function animalTargets(scene: GuideScene): AnimalTarget[] {
   const half = NEARBY_SQUARE_PX / 2;
   const out: AnimalTarget[] = [];
   const isopod = ISOPOD_ENTRY[scene.state.jarType];
-  for (const iso of scene.world.isopods) {
+  const springtail = SPRINGTAIL_ENTRY[scene.state.jarType];
+  for (const iso of isopod ? scene.world.isopods : []) {
     const m = isopodMark(L, iso);
     const hw = m.halfW + PILL_BUG_REACH_PX;
     const hh = m.halfH + PILL_BUG_REACH_PX;
     out.push({
-      target: { entry: isopod, id: iso.id },
+      target: { entry: isopod!, id: iso.id },
       mark: m,
       area: { kind: 'rect', rect: centred(m.x, m.y, hw, hh) },
       nearby: centred(m.x, m.y, Math.max(half, hw), Math.max(half, hh)),
@@ -137,7 +142,7 @@ export function animalTargets(scene: GuideScene): AnimalTarget[] {
     const m = springtailMark(L, scene.habitat, st, scene.world.ripples, scene.time);
     const r = Math.max(m.halfW, m.halfH) + SPRINGTAIL_REACH_PX;
     out.push({
-      target: { entry: 'springtail', id: st.id },
+      target: { entry: springtail, id: st.id },
       mark: m,
       area: { kind: 'disc', x: m.x, y: m.y, r },
       nearby: centred(m.x, m.y, Math.max(half, r), Math.max(half, r)),
@@ -149,6 +154,7 @@ export function animalTargets(scene: GuideScene): AnimalTarget[] {
 
 const jarOf = (state: TerrariumState): JarType => jarType(state.jarType);
 const desertJar = (jar: JarType): boolean => jar.plant.kind === 'succulent';
+const alpineJar = (jar: JarType): boolean => jar.plant.kind === 'cushion';
 
 const standingCm = (state: TerrariumState): number => hydrologyOf(state.soilWaterMm, state.standingWaterMm, jarOf(state)).standingCm;
 
@@ -156,8 +162,7 @@ const standingCm = (state: TerrariumState): number => hydrologyOf(state.soilWate
 const dewTop = (scene: GuideScene): number => (scene.sealed ? corkBottomY(scene.layout) : scene.layout.mouthTop);
 
 /** The bottom of the dew strips: as low as the renderer draws dew in this kind of jar. */
-const dewBottom = (scene: GuideScene): number =>
-  dewFloorY(scene.layout, standingCm(scene.state), desertJar(jarOf(scene.state)) ? DESERT_DEW_FLOOR_CM : undefined);
+const dewBottom = (scene: GuideScene): number => dewFloorY(scene.layout, standingCm(scene.state), dewStyleFor(jarOf(scene.state)).floorCm);
 
 /** Distance from a point to a polygon's outline (px). Pure. */
 function distanceToOutline(points: ReadonlyArray<readonly [number, number]>, x: number, y: number): number {
@@ -243,10 +248,52 @@ function desertPlacesAt(scene: GuideScene, jar: JarType, x: number, y: number): 
   return places;
 }
 
+/** The alpine jar's shapes as drawn for one layout and one state of the jar. */
+interface AlpineShapes {
+  readonly cushion: ReadonlyArray<readonly [number, number]>;
+  readonly stone: ReadonlyArray<readonly [number, number]>;
+}
+
+let alpineMemo: { key: readonly unknown[]; shapes: AlpineShapes } | null = null;
+
+function alpineShapes(L: JarLayout, jar: JarType, state: TerrariumState): AlpineShapes {
+  const key = [L, jar, state.mossBiomassGrams, state.soilWaterMm, state.standingWaterMm] as const;
+  if (alpineMemo && alpineMemo.key.every((part, i) => part === key[i])) return alpineMemo.shapes;
+  const shapes: AlpineShapes = {
+    cushion: cushionOutline(L, state),
+    stone: jar.lichenStone ? lichenStoneOutline(L, jar.lichenStone) : [],
+  };
+  alpineMemo = { key, shapes };
+  return shapes;
+}
+
+/** The parts of the alpine jar under a point, in priority order (the air, with "The cold", only if nothing else). */
+function alpinePlacesAt(scene: GuideScene, jar: JarType, x: number, y: number): PlaceEntryId[] {
+  const L = scene.layout;
+  const { state } = scene;
+  const cavity = insideCavity(L, x, y);
+  const above = cavity && y <= L.surfaceY;
+  const places: PlaceEntryId[] = [];
+  const shapes = alpineShapes(L, jar, state);
+  if (onWater(scene, x, y, above)) places.push('water');
+  if (cavity && shapes.cushion.length > 2 && insidePolygon(shapes.cushion, x, y)) places.push('cushion');
+  if (cavity && onOrNear(shapes.stone, x, y, STONE_REACH_PX)) places.push('lichen');
+  if (cavity && state.detritusGrams > 0) {
+    const band = alpineLitterCm(state.detritusGrams) * L.scale;
+    if (y >= L.surfaceY - band && y <= L.surfaceY + LITTER_REACH_PX) places.push('litter');
+  }
+  if (onGlass(scene, x, y, cavity)) places.push('dew');
+  if (insidePolygon(corkOutline(L, scene.sealed), x, y)) places.push('cork');
+  if (cavity && y > L.surfaceY) places.push('alpineSoil');
+  if (places.length === 0 && (above || insideJar(L, scene.sealed, x, y))) places.push('air', 'cold');
+  return places;
+}
+
 /** The parts of the jar under a point, in priority order (the air only if nothing else). */
 function placesAt(scene: GuideScene, x: number, y: number): PlaceEntryId[] {
   const jar = jarOf(scene.state);
   if (desertJar(jar)) return desertPlacesAt(scene, jar, x, y);
+  if (alpineJar(jar)) return alpinePlacesAt(scene, jar, x, y);
   const L = scene.layout;
   const s = L.scale;
   const { state, habitat } = scene;
@@ -328,7 +375,8 @@ export function highlightFor(scene: GuideScene, target: GuideTarget): Highlight 
   switch (target.entry) {
     case 'pillbug':
     case 'woodlouse':
-    case 'springtail': {
+    case 'springtail':
+    case 'alpineSpringtail': {
       const animal = animalTargets(scene).find((a) => a.target.entry === target.entry && 'id' in a.target && a.target.id === target.id);
       if (!animal) return null;
       return { kind: 'circle', x: animal.mark.x, y: animal.mark.y, r: Math.max(10, Math.max(animal.mark.halfW, animal.mark.halfH) + 6) };
@@ -349,8 +397,20 @@ export function highlightFor(scene: GuideScene, target: GuideTarget): Highlight 
     }
     case 'litter': {
       if (state.detritusGrams <= 0) return null;
-      const thickness = desertJar(jar) ? desertLitterCm(state.detritusGrams) : litterThicknessCm(state.detritusGrams) * 0.85;
+      const thickness = desertJar(jar)
+        ? desertLitterCm(state.detritusGrams)
+        : alpineJar(jar)
+          ? alpineLitterCm(state.detritusGrams)
+          : litterThicknessCm(state.detritusGrams) * 0.85;
       return band(L.surfaceY - thickness * s - 1, L.surfaceY + 3);
+    }
+    case 'cushion': {
+      const outline = alpineJar(jar) ? alpineShapes(L, jar, state).cushion : [];
+      return outline.length > 2 ? { kind: 'polygon', points: grown(outline, 3) } : null;
+    }
+    case 'lichen': {
+      const outline = alpineJar(jar) ? alpineShapes(L, jar, state).stone : [];
+      return outline.length > 2 ? { kind: 'polygon', points: outline } : null;
     }
     case 'dew': {
       const top = dewTop(scene);
@@ -368,9 +428,11 @@ export function highlightFor(scene: GuideScene, target: GuideTarget): Highlight 
     case 'drainage':
       return band(L.charcoalTop, L.innerBottom);
     case 'sand':
+    case 'alpineSoil':
       return band(L.surfaceY, L.innerBottom);
     case 'air':
-    case 'humid': {
+    case 'humid':
+    case 'cold': {
       const floor = L.surfaceY - Math.max(habitat.canopyTop, standingCm(state)) * s;
       return band(dewTop(scene), floor);
     }

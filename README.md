@@ -1445,7 +1445,8 @@ These are deliberate, and candidates for later phases:
 - Drowning, climbing and rafting run on the capped fauna clock, as all
   behaviour does. The pill bugs' grip on glass is a fixed height.
 - Temperatures are prescribed by time of day; room air for venting is a
-  constant 20 °C.
+  constant 20 °C. (The alpine jar has its own, cooler cycle and room air:
+  see below.)
 - Moss holds a fixed 4:1 water:dry ratio rather than drying and rewetting.
 - All four layers share one porosity, differing only in field capacity. The
   charcoal filters and absorbs nothing. (The desert jar's three layers each
@@ -1455,8 +1456,8 @@ These are deliberate, and candidates for later phases:
 - The cork seals perfectly: no gas or vapour crosses it while it is in.
 - Water moves through the substrate instantly. The water table and the wet
   layers over it are worked out afresh from the total at every step, so the
-  desert jar’s sand drains fast only in that it holds little water against
-  gravity.
+  desert jar’s sand and the alpine jar’s grit drain fast only in that they
+  hold little water against gravity.
 - In the desert jar:
   - The woodlouse never dries out: it shelters by day or when the surface is
     dry, but loses no water. Its body mass is fixed, as the pill bugs’ are. A
@@ -1469,14 +1470,43 @@ These are deliberate, and candidates for later phases:
   - Every rate and threshold in it is a provisional assumption, listed under
     [Desert jar assumptions](#desert-jar-assumptions), not taken from a
     source.
+- In the alpine jar:
+  - The alpine jar never freezes: its air stays between 6 and 12 °C, and
+    frost and snow are left out. Every process that depends on temperature
+    (the Q10 rates, the saturation vapour pressure, and so the dew) follows
+    this cooler cycle.
+  - The alpine jar’s temperatures are prescribed by time of day too, and room
+    air for venting is a constant 9 °C at 70 % humidity.
+  - Gas is counted at 20 °C in every jar: the alpine jar’s colder air is not
+    denser, so the same air space has as many moles of gas as the moss
+    jar’s.
+  - The cushion plant runs on the moss’s chemistry with its own provisional
+    rates: it never flowers, sets seed or spreads. Like the moss, its fresh
+    mass is a fixed 4:1 water:dry.
+  - The lichen on the stone is scenery: it takes in no carbon dioxide and
+    gives off no oxygen. The stone takes up no room in the air space.
+  - The springtails behave as the moss jar’s do, with their own count (36)
+    and their own provisional oxygen thresholds: they go still below 10 % O₂
+    (waking above 11 %) and fall into a coma below 1.5 % (recovering above
+    2.5 %).
+  - Every rate, threshold and temperature in it is a provisional assumption,
+    listed under [Alpine jar assumptions](#alpine-jar-assumptions), not taken
+    from a source.
 
 ### Left out
 
-These are not modelled at all, in the desert jar:
+These are not modelled at all, in the desert and alpine jars:
 
-- **Rot and mould.** Nothing rots or goes mouldy, however humid the jar
-  gets: the too-humid status is only a warning. In a real corked desert jar,
-  damp air could make the succulent rot.
-- **Hot days and cold nights.** Its temperatures are the moss jar’s: it has
-  no hot days or cold nights of its own. The glass follows the room between
-  18 and 22 °C, as in the moss jar, however bright the light.
+- **Rot and mould (desert jar).** Nothing rots or goes mouldy, however humid
+  the jar gets: the too-humid status is only a warning. In a real corked
+  desert jar, damp air could make the succulent rot.
+- **Hot days and cold nights (desert jar).** Its temperatures are the moss
+  jar’s: it has no hot days or cold nights of its own. The glass follows the
+  room between 18 and 22 °C, as in the moss jar, however bright the light.
+- **Freezing, frost and snow (alpine jar).** The alpine jar never falls below
+  6 °C, so nothing in it freezes: no ice in the soil, no frost on the glass
+  or the plant, and no snow. A real mountain night can freeze the soil and
+  coat the plants with frost.
+- **Lichen gas exchange (alpine jar).** The lichen on the stone takes up no
+  carbon dioxide, gives off no oxygen and takes up no water. A real lichen
+  makes food in the light and uses oxygen, as plants do, but very slowly.

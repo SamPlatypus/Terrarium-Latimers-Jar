@@ -46,6 +46,18 @@ import {
   paintStone,
 } from './desertScene';
 import {
+  ALPINE_COLOR,
+  ALPINE_DEW_DROP_SCALE,
+  ALPINE_DEW_FLOOR_CM,
+  ALPINE_DEW_FULL_ML,
+  alpineDecorOf,
+  alpineLabelItems,
+  paintAlpineLitter,
+  paintAlpineSubstrateBase,
+  paintAlpineSubstrateTexture,
+  paintCushion,
+} from './alpineScene';
+import {
   ISOPOD_HEIGHT_CM,
   ISOPOD_LENGTH_CM,
   SPRINGTAIL_LENGTH_CM,
@@ -456,10 +468,19 @@ export function createJarRenderer(canvas: HTMLCanvasElement): JarRenderer {
     c.drawImage(layer.canvas, x, y, w, h);
   }
 
-  /** The desert's decoration, built the first time a desert jar is shown. */
   /** The static grain of a jar's substrate, cached per resize and per kind of jar. */
   function substrateTexture(jar: JarType): Layer {
     const bounds = jarBounds(layout);
+    if (jar.plant.kind === 'cushion') {
+      const d = alpineDecorOf(jar);
+      return makeLayer(bounds, (c) => {
+        c.save();
+        cavityPath(c, layout);
+        c.clip();
+        paintAlpineSubstrateTexture(c, layout, jar, d);
+        c.restore();
+      });
+    }
     if (jar.plant.kind === 'succulent') {
       const d = desertDecorOf(jar);
       return makeLayer(bounds, (c) => {
@@ -490,7 +511,25 @@ export function createJarRenderer(canvas: HTMLCanvasElement): JarRenderer {
     // The few dry leaves lie at the foot of the stone and the plant, in front of them.
     paintDesertLitter(c, L, d, view.state);
     paintStandingWater(c, L, water);
-    if (dropletSprite) paintDew(c, L, decor, view.dewMl, dropletSprite, water, DESERT_DEW_FLOOR_CM);
+    if (dropletSprite) paintDew(c, L, decor, view.dewMl, dropletSprite, water, DESERT_DEW);
+  }
+
+  /** The alpine jar's cavity: its layers, the lichen-crusted stone, the litter, the cushion plant, water and dew. */
+  function paintAlpineInterior(c: CanvasRenderingContext2D, L: JarLayout, view: JarView, jar: JarType, water: Hydrology, texture: Layer | null): void {
+    const d = alpineDecorOf(jar);
+    paintCavityAir(c, L);
+    paintAlpineSubstrateBase(c, L, jar, view.state);
+    if (texture) {
+      blitLayer(c, texture);
+    } else {
+      paintAlpineSubstrateTexture(c, L, jar, d);
+    }
+    // The water table shows in the gravel's voids as in the desert jar's.
+    paintDesertSaturation(c, L, jar, water);
+    paintAlpineLitter(c, L, d, view.state);
+    paintCushion(c, L, d, view.state);
+    paintStandingWater(c, L, water);
+    if (dropletSprite) paintDew(c, L, decor, view.dewMl, dropletSprite, water, ALPINE_DEW);
   }
 
   function rebuildCaches(): void {
@@ -539,7 +578,9 @@ export function createJarRenderer(canvas: HTMLCanvasElement): JarRenderer {
     c.clip();
     const jar = jarType(view.state.jarType);
     const water = hydrologyOf(view.state.soilWaterMm, view.state.standingWaterMm, jar);
-    if (jar.plant.kind === 'succulent') {
+    if (jar.plant.kind === 'cushion') {
+      paintAlpineInterior(c, L, view, jar, water, null);
+    } else if (jar.plant.kind === 'succulent') {
       paintDesertInterior(c, L, view, jar, water, null);
     } else {
       paintCavityAir(c, L);
@@ -611,11 +652,12 @@ export function createJarRenderer(canvas: HTMLCanvasElement): JarRenderer {
       e.restore();
 
       const water = hydrologyOf(view.state.soilWaterMm, view.state.standingWaterMm, jar);
-      const desert = jar.plant.kind === 'succulent';
       e.save();
       cavityPath(e, L);
       e.clip();
-      if (desert) {
+      if (jar.plant.kind === 'cushion') {
+        paintAlpineInterior(e, L, view, jar, water, substrateLayer);
+      } else if (jar.plant.kind === 'succulent') {
         paintDesertInterior(e, L, view, jar, water, substrateLayer);
       } else {
         paintCavityAir(e, L);
@@ -636,7 +678,7 @@ export function createJarRenderer(canvas: HTMLCanvasElement): JarRenderer {
         paintCorkLifted(e, L, decor, tint);
         paintOpenNeck(e, L, tint);
       }
-      paintNightDew(e, L, decor, view.dewMl, night, water, desert ? DESERT_DEW_FLOOR_CM : CLASSIC_DEW_FLOOR_CM);
+      paintNightDew(e, L, decor, view.dewMl, night, water, dewStyleFor(jar));
       if (L.labels) paintLabels(e, L, view, water, jar);
 
       // Present it; the moving layer is drawn on top by renderFrame().
@@ -706,6 +748,7 @@ export function createJarRenderer(canvas: HTMLCanvasElement): JarRenderer {
       const { state } = view;
       const jar = jarType(state.jarType);
       if (jar.plant.kind === 'succulent') return describeDesert(view, jar, faunaActive, world);
+      if (jar.plant.kind === 'cushion') return describeAlpine(view, world);
       const time = view.ambient > 0.25 ? 'in daylight' : view.daylight > 0 ? 'in dim light' : 'at night';
       const dew =
         view.dewMl > CONDENSATE_BEADING_ML
@@ -813,6 +856,46 @@ function describeDesert(view: JarView, jar: JarType, faunaActive: boolean, world
   );
 }
 
+/** The alpine jar, for assistive technology: its cushion plant and stone, where the springtails are, and the air. */
+function describeAlpine(view: JarView, world: FaunaWorld | undefined): string {
+  const { state } = view;
+  const jar = jarType(state.jarType);
+  const time = view.ambient > 0.25 ? 'in daylight' : view.daylight > 0 ? 'in dim light' : 'at night';
+  const dew =
+    view.dewMl > CONDENSATE_BEADING_ML
+      ? 'The cold glass is fogged and drops are running down it.'
+      : view.dewMl > 0.1
+        ? 'Fine dew mists the cold glass.'
+        : 'The glass is clear.';
+  const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+  const seal = view.sealed ? `sealed alpine jar ${time}` : `open alpine jar ${time}, its cork lifted off`;
+  const habitat = habitatFor(state);
+  const cushion = habitat.cushion;
+  const plant = !cushion ? 'bare grit' : cushion.turgor >= 0.5 ? 'a green cushion plant' : 'a wilting cushion plant';
+  const water = hydrologyOf(state.soilWaterMm, state.standingWaterMm, jar);
+  const flood =
+    water.standingCm > 0
+      ? ` Water stands ${water.standingCm.toFixed(1)} cm deep over the soil${water.standingCm > habitat.canopyTop ? ', over the top of the cushion plant' : ''}.`
+      : water.stratum === 'organic'
+        ? ' The grit is waterlogged.'
+        : '';
+  const n = state.springtailCount;
+  let animals: string;
+  if (state.healthStatus !== 'optimal') {
+    animals = ` ${plural(n, 'springtail is', 'springtails are')} ${state.healthStatus === 'hypoxic_torpor' ? 'still, in torpor' : 'lying still in an anoxic coma'}.`;
+  } else {
+    const rafting = world ? world.springtails.filter((st) => st.zone === 'water').length : 0;
+    animals =
+      rafting > 0
+        ? ` ${plural(rafting, 'springtail is', 'springtails are')} rafting on the water.`
+        : ` ${plural(n, 'springtail is', 'springtails are')} about on the surface and down in the grit.`;
+  }
+  return (
+    `Cutaway of the ${seal}: ${plant} and a lichen-crusted stone on a thin, dark organic layer, over grit and gravel.` +
+    `${animals}${flood} ${dew}`
+  );
+}
+
 // ─── Compositing helpers ─────────────────────────────────────────────────────
 
 export interface Rect {
@@ -848,14 +931,17 @@ function unionRect(a: Rect, b: Rect): Rect {
   return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
 }
 
-/** Colour of the light falling on the scene, and how night-dark it is (0–1). The desert jar's light is warmer. */
+/**
+ * Colour of the light falling on the scene, and how night-dark it is (0–1).
+ * The desert jar's light is warmer, the alpine jar's a cool blue-white.
+ */
 function ambientTint(view: JarView, jar: JarType = CLASSIC_JAR): { tint: Rgb; night: number } {
   const light = clamp(view.ambient, 0, 1);
   const brightness = smooth(0, 0.42, light);
   const sunLow = view.daylight > 0 ? (1 - view.daylight) ** 2 * smooth(0, 0.06, view.daylight) : 0;
-  const desert = jar.plant.kind === 'succulent';
-  const day = desert ? DESERT_COLOR.tintDay : COLOR.tintDay;
-  const dawn = desert ? DESERT_COLOR.tintDawn : COLOR.tintDawn;
+  const kind = jar.plant.kind;
+  const day = kind === 'succulent' ? DESERT_COLOR.tintDay : kind === 'cushion' ? ALPINE_COLOR.tintDay : COLOR.tintDay;
+  const dawn = kind === 'succulent' ? DESERT_COLOR.tintDawn : kind === 'cushion' ? ALPINE_COLOR.tintDawn : COLOR.tintDawn;
   let tint = mixRgb(COLOR.tintNight, day, brightness);
   tint = mixRgb(tint, dawn, sunLow * brightness * 0.62);
   return { tint, night: 1 - brightness };
@@ -1795,6 +1881,33 @@ function paintMoss(ctx: CanvasRenderingContext2D, L: JarLayout, decor: Decor, st
 /** In the moss jar the dew reaches down to just over the moss (cm above the soil). */
 export const CLASSIC_DEW_FLOOR_CM = 1.6;
 
+/** How a kind of jar's dew is drawn. */
+export interface DewStyle {
+  /** The lowest it reaches on the glass, over the surface (cm). */
+  readonly floorCm: number;
+  /** Drops drawn at this share of the moss jar's size… */
+  readonly dropScale: number;
+  /** …and the glass fully misted at this much dew (mL). */
+  readonly fullMl: number;
+  /** The colour of the fine fog under the drops. */
+  readonly haze: Rgb;
+}
+
+const CLASSIC_DEW: DewStyle = Object.freeze({ floorCm: CLASSIC_DEW_FLOOR_CM, dropScale: 1, fullMl: 0.6, haze: [236, 242, 246] as Rgb });
+const DESERT_DEW: DewStyle = Object.freeze({ ...CLASSIC_DEW, floorCm: DESERT_DEW_FLOOR_CM });
+/** On the cold alpine glass the dew is finer, so a little of it mists more of the glass, with a cooler sheen. */
+const ALPINE_DEW: DewStyle = Object.freeze({
+  floorCm: ALPINE_DEW_FLOOR_CM,
+  dropScale: ALPINE_DEW_DROP_SCALE,
+  fullMl: ALPINE_DEW_FULL_ML,
+  haze: ALPINE_COLOR.dewHaze,
+});
+
+/** The dew style of a kind of jar. Pure. */
+export function dewStyleFor(jar: JarType): DewStyle {
+  return jar.plant.kind === 'succulent' ? DESERT_DEW : jar.plant.kind === 'cushion' ? ALPINE_DEW : CLASSIC_DEW;
+}
+
 /**
  * The lowest the dew reaches on the glass: just over the moss (or, in the
  * desert jar, the gravel), or the water line in a flood (canvas px). Pure.
@@ -1814,22 +1927,22 @@ function paintDew(
   dewMl: number,
   sprite: HTMLCanvasElement,
   water: Hydrology,
-  floorCm = CLASSIC_DEW_FLOOR_CM,
+  style: DewStyle = CLASSIC_DEW,
 ): void {
   const s = L.scale;
-  const amount = dewCoverage(dewMl);
+  const amount = dewCoverage(dewMl, style.fullMl);
   if (amount <= 0.002) return;
-  const mossTop = dewFloor(L, water, floorCm);
+  const mossTop = dewFloor(L, water, style.floorCm);
 
   // Fine fog first, then discrete droplets.
   const fog = smooth(0, 0.55, amount);
   const haze = ctx.createLinearGradient(0, L.innerTop, 0, mossTop);
-  haze.addColorStop(0, `rgba(236,242,246,${(0.06 + 0.36 * fog).toFixed(3)})`);
-  haze.addColorStop(1, `rgba(236,242,246,${(0.03 + 0.14 * fog).toFixed(3)})`);
+  haze.addColorStop(0, rgb(style.haze, 0.06 + 0.36 * fog));
+  haze.addColorStop(1, rgb(style.haze, 0.03 + 0.14 * fog));
   ctx.fillStyle = haze;
   ctx.fillRect(L.innerLeft, L.innerTop, L.innerRight - L.innerLeft, mossTop - L.innerTop);
 
-  const grow = 0.6 + 0.7 * amount;
+  const grow = (0.6 + 0.7 * amount) * style.dropScale;
   for (const drop of decor.droplets) {
     if (drop.threshold > amount * 1.05) break; // sorted by threshold
     const r = Math.max(0.8, drop.r * s * grow);
@@ -1857,9 +1970,9 @@ function paintDew(
   }
 }
 
-/** Share of the glass carrying dew: a typical pre-dawn film (~0.6 mL) covers it. */
-function dewCoverage(dewMl: number): number {
-  return clamp(dewMl / 0.6, 0, 1);
+/** Share of the glass carrying dew: in the moss jar a typical pre-dawn film (~0.6 mL) covers it. */
+function dewCoverage(dewMl: number, fullMl = CLASSIC_DEW.fullMl): number {
+  return clamp(dewMl / fullMl, 0, 1);
 }
 
 /**
@@ -1873,12 +1986,12 @@ function paintNightDew(
   dewMl: number,
   night: number,
   water: Hydrology,
-  floorCm = CLASSIC_DEW_FLOOR_CM,
+  style: DewStyle = CLASSIC_DEW,
 ): void {
-  const amount = dewCoverage(dewMl);
+  const amount = dewCoverage(dewMl, style.fullMl);
   if (amount <= 0.002 || night <= 0.02) return;
   const s = L.scale;
-  const mossTop = dewFloor(L, water, floorCm);
+  const mossTop = dewFloor(L, water, style.floorCm);
   ctx.save();
   cavityPath(ctx, L);
   ctx.clip();
@@ -1888,7 +2001,7 @@ function paintNightDew(
   ctx.fillRect(L.innerLeft, L.innerTop, L.innerRight - L.innerLeft, mossTop - L.innerTop);
   ctx.fillStyle = `rgba(190,210,250,${(0.55 * night).toFixed(3)})`;
   ctx.beginPath();
-  const grow = 0.6 + 0.7 * amount;
+  const grow = (0.6 + 0.7 * amount) * style.dropScale;
   for (const drop of decor.droplets) {
     if (drop.threshold > amount * 1.05) break;
     const r = Math.max(0.6, drop.r * s * grow * 0.28);
@@ -1932,7 +2045,7 @@ function paintLabels(ctx: CanvasRenderingContext2D, L: JarLayout, view: JarView,
   const faint = onLight ? 'rgba(22,34,28,0.6)' : 'rgba(232,240,236,0.66)';
   const leader = onLight ? 'rgba(22,34,28,0.35)' : 'rgba(232,240,236,0.4)';
   const desert = jar.plant.kind === 'succulent';
-  const plantTopCm = desert ? habitatFor(view.state).canopyTop : mossHeightCm(view.state.mossBiomassGrams);
+  const plantTopCm = jar.plant.kind === 'moss' ? mossHeightCm(view.state.mossBiomassGrams) : habitatFor(view.state).canopyTop;
   const mossTop = L.surfaceY - plantTopCm * s;
 
   const items: Array<{ y: number; title: string; sub: string }> = [
@@ -1950,6 +2063,8 @@ function paintLabels(ctx: CanvasRenderingContext2D, L: JarLayout, view: JarView,
   ];
   if (desert) {
     items.push(...desertLabelItems(L, jar, view.state));
+  } else if (jar.plant.kind === 'cushion') {
+    items.push(...alpineLabelItems(L, jar, view.state));
   } else {
     items.push(
       { y: mossTop + 0.35 * s, title: 'Moss carpet', sub: `${view.state.mossBiomassGrams.toFixed(2)} g` },
@@ -2037,12 +2152,13 @@ interface FaunaPalette extends CreaturePalette {
 function faunaPalette(tint: Rgb, jar: JarType): FaunaPalette {
   const desert = jar.plant.kind === 'succulent';
   const isopod = desert ? DESERT_COLOR.isopod : COLOR.isopod;
+  const springtail = jar.plant.kind === 'cushion' ? ALPINE_COLOR.springtail : COLOR.springtail;
   const creatures: CreaturePalette = {
     body: lit(isopod, tint),
     bodyLight: lit(mixRgb(isopod, desert ? [232, 222, 204] : [226, 228, 232], 0.4), tint),
     shade: lit(desert ? DESERT_COLOR.isopodShade : COLOR.isopodShade, tint),
-    springtail: lit(COLOR.springtail, tint),
-    springtailHead: lit(mixRgb(COLOR.springtail, [60, 60, 60], 0.55), tint),
+    springtail: lit(springtail, tint),
+    springtailHead: lit(mixRgb(springtail, [60, 60, 60], 0.55), tint),
     dead: lit(COLOR.dead, tint),
     deadShade: lit(mixRgb(COLOR.dead, [80, 80, 80], 0.5), tint),
   };

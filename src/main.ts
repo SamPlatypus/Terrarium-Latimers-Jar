@@ -246,7 +246,7 @@ function boot(): void {
   }
 
   // ── Display smoothing (presentation only; the simulation stays exact) ──
-  const firstEnv = environmentAt(state.simTimeMinutes, params);
+  const firstEnv = environmentAt(state.simTimeMinutes, params, jarOf(state).climate);
   let shownAmbient = firstEnv.daylight * params.lightLevel;
   let shownDaylight = firstEnv.daylight;
   let shownDew = state.condensedWaterMl;
@@ -377,7 +377,7 @@ function boot(): void {
         const onto = jar.plant.kind === 'succulent' ? 'gravel' : 'soil';
         hud.announce(
           moved > 0
-            ? `Poured ${Math.round(moved)} mL onto the ${jar.plant.kind === 'succulent' ? 'gravel' : 'moss'}: ${waterNow()}.`
+            ? `Poured ${Math.round(moved)} mL onto the ${jar.plant.kind === 'succulent' ? 'gravel' : jar.plant.kind === 'cushion' ? 'soil' : 'moss'}: ${waterNow()}.`
             : `The jar is flooded as deep as it can go (${jar.maxStandingWaterMm / 10} cm over the ${onto}).`,
         );
       },
@@ -420,7 +420,7 @@ function boot(): void {
     history.record(state);
     world = createFauna(state.isopodCount, state.springtailCount, habitatFor(state));
     drowned = 0;
-    const env = environmentAt(state.simTimeMinutes, params);
+    const env = environmentAt(state.simTimeMinutes, params, jarOf(state).climate);
     shownAmbient = env.daylight * params.lightLevel;
     shownDaylight = env.daylight;
     shownDew = state.condensedWaterMl;
@@ -449,7 +449,7 @@ function boot(): void {
     state,
     sealed: params.sealed ?? true,
     lightLevel: params.lightLevel,
-    env: environmentAt(state.simTimeMinutes, params),
+    env: environmentAt(state.simTimeMinutes, params, jarOf(state).climate),
     world,
     habitat: habitatFor(state),
   });
@@ -535,7 +535,7 @@ function boot(): void {
     trend = null;
     history.clear();
     history.record(state);
-    const env = environmentAt(state.simTimeMinutes, params);
+    const env = environmentAt(state.simTimeMinutes, params, jarOf(state).climate);
     shownAmbient = env.daylight * params.lightLevel;
     shownDaylight = env.daylight;
     shownDew = state.condensedWaterMl;
@@ -892,7 +892,7 @@ function boot(): void {
       );
     }
 
-    const env = environmentAt(state.simTimeMinutes, params);
+    const env = environmentAt(state.simTimeMinutes, params, jarOf(state).climate);
     const tau = displaySmoothingSeconds(playing ? speed.simMinutesPerSecond : 0);
     const targetAmbient = env.daylight * params.lightLevel;
     shownAmbient = smoothToward(shownAmbient, targetAmbient, elapsed, tau);

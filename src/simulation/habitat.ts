@@ -26,8 +26,10 @@
  * substrate, positive when standing), the same frame the fauna use.
  */
 import {
+  ALPINE_BASELINE_DETRITUS_G,
   BASELINE_DETRITUS_G,
   BASELINE_MOSS_FRESH_G,
+  CUSHION_BASELINE_FRESH_G,
   ML_PER_MM_SOIL_WATER,
   SUCCULENT_BASELINE_DRY_G,
 } from './constants';
@@ -302,5 +304,35 @@ export function desertLayer(detritusGrams: number, succulentDryGrams: number, ro
     litterCm,
     litterTopCm: litterCm * 0.5,
     plantTopCm: rosetteHeightCm * rosetteScale(succulentDryGrams, hydration),
+  };
+}
+
+// ─── The alpine jar's surface ────────────────────────────────────────────────
+
+/** The dead leaves lying on the organic layer and tucked into the cushion (cm). */
+export function alpineLitterCm(detritusGrams: number): number {
+  return 0.05 + 0.12 * clamp(detritusGrams / ALPINE_BASELINE_DETRITUS_G, 0, 3) ** 0.7;
+}
+
+/** The cushion's size relative to its baseline (1 at the starting fresh mass). */
+export function cushionScale(cushionFreshGrams: number): number {
+  return clamp(cushionFreshGrams / CUSHION_BASELINE_FRESH_G, 0, 3) ** (1 / 3);
+}
+
+export interface AlpineLayer {
+  /** Thickness of the dead leaves on the organic layer (cm). */
+  readonly litterCm: number;
+  /** Where the springtails walk: the top of the organic layer and its litter. */
+  readonly litterTopCm: number;
+  /** Top of the cushion (cm above the surface): water above this covers the whole plant. */
+  readonly plantTopCm: number;
+}
+
+export function alpineLayer(detritusGrams: number, cushionFreshGrams: number, cushionHeightCm: number): AlpineLayer {
+  const litterCm = alpineLitterCm(detritusGrams);
+  return {
+    litterCm,
+    litterTopCm: litterCm * 0.5,
+    plantTopCm: cushionHeightCm * cushionScale(cushionFreshGrams),
   };
 }

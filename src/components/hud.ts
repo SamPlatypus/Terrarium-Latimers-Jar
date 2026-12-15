@@ -10,14 +10,13 @@
  *    the water table), light, jar controls (unseal, step, new jar), saves
  *    (built by savesPanel.ts) and the conservation ledger;
  * What the drawer shows follows the kind of jar: the moss jar's moss, the
- * desert jar's succulent, its stored acid and its "too humid" status.
+ * desert jar's succulent, its stored acid and its "too humid" status, and the
+ * alpine jar's cushion plant and its grit.
  *  - a scrim that closes the drawer when tapped.
  * The HUD owns no simulation state: it renders a view model and reports intent.
  */
 import {
   FIELD_CAPACITY_MM,
-  HYPOXIC_TORPOR_ENTER_O2_PPM,
-  LETHAL_ANOXIA_ENTER_O2_PPM,
   LIGHT_LEVELS,
   MOLAR_MASS_H2O,
   POUR_INCREMENT_ML,
@@ -26,7 +25,7 @@ import {
   type LightLevelName,
 } from '../simulation/constants';
 import { hydrologyOf, type Hydrology } from '../simulation/habitat';
-import { CLASSIC_JAR, DESERT_JAR, isTooHumid, jarType, type JarType, type JarTypeId } from '../simulation/jarTypes';
+import { ALPINE_JAR, CLASSIC_JAR, DESERT_JAR, isC3Plant, isTooHumid, jarType, type JarType, type JarTypeId } from '../simulation/jarTypes';
 import {
   clockOf,
   succulentHydration,
@@ -193,7 +192,7 @@ function count(n: number, one: string, many: string): string {
 }
 
 export function healthCopy(state: TerrariumState, drowned = 0): { title: string; detail: string } {
-  const noun = jarType(state.jarType).animals.isopodNoun;
+  const { isopodNoun: noun, oxygen } = jarType(state.jarType).animals;
   const living = [
     state.isopodCount > 0 ? count(state.isopodCount, noun.one, noun.many) : '',
     state.springtailCount > 0 ? count(state.springtailCount, 'springtail', 'springtails') : '',
@@ -207,12 +206,13 @@ export function healthCopy(state: TerrariumState, drowned = 0): { title: string;
     case 'hypoxic_torpor':
       return {
         title: 'Hypoxic torpor',
-        detail: `O₂ below ${HYPOXIC_TORPOR_ENTER_O2_PPM / 1e4} %. ${fauna} curled up at ~30 % metabolism.${lost}`,
+        // Springtails go still rather than roll up, as woodlice do.
+        detail: `O₂ below ${oxygen.torporEnterPpm / 1e4} %. ${fauna} ${state.isopodCount > 0 ? 'curled up' : 'still'} at ~30 % metabolism.${lost}`,
       };
     case 'lethal_anoxia':
       return {
         title: 'Anoxic coma',
-        detail: `O₂ below ${LETHAL_ANOXIA_ENTER_O2_PPM / 1e4} %. The animals are in an anoxic coma. They can recover if oxygen returns.${lost}`,
+        detail: `O₂ below ${oxygen.comaEnterPpm / 1e4} %. The animals are in an anoxic coma. They can recover if oxygen returns.${lost}`,
       };
   }
 }
@@ -228,10 +228,17 @@ export function formatWaterLevel(water: Hydrology): string {
   return `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(1)}`;
 }
 
-/** Where the free water is, in words. `plantTopCm` is the top of the moss (or the succulent). */
+/** What each kind of plant is called where water rises over it, and what the water stands on. */
+const PLANT_WORDS = {
+  moss: { plant: 'the moss', surface: 'the soil' },
+  cushion: { plant: 'the cushion plant', surface: 'the soil' },
+  succulent: { plant: 'the succulent', surface: 'the gravel' },
+} as const;
+
+/** Where the free water is, in words. `plantTopCm` is the top of the moss (or the succulent, or the cushion plant). */
 export function describeWater(water: Hydrology, plantTopCm = Infinity, jar: JarType = CLASSIC_JAR): string {
   if (water.freeMl < TRACE_FREE_WATER_ML) return 'none: all held at field capacity';
-  const moss = jar.plant.kind === 'moss';
+  const words = PLANT_WORDS[jar.plant.kind];
   switch (water.stratum) {
     case 'none':
       return 'none: all held at field capacity';
@@ -247,10 +254,15 @@ export function describeWater(water: Hydrology, plantTopCm = Infinity, jar: JarT
     case 'sand':
       return 'rising through the sand';
     case 'gravel':
-      return 'up into the gravel';
+      // The desert jar's gravel is its top layer; the alpine jar's lies at the bottom.
+      return jar.strata[0]?.name === 'gravel' ? 'pooled in the gravel' : 'up into the gravel';
+    case 'grit':
+      return 'rising through the grit';
+    case 'organic':
+      return 'up into the organic layer';
     case 'surface':
-      if (water.standingCm > plantTopCm) return moss ? 'over the top of the moss' : 'over the top of the succulent';
-      return moss ? 'standing on the soil' : 'standing on the gravel';
+      if (water.standingCm > plantTopCm) return `over the top of ${words.plant}`;
+      return `standing on ${words.surface}`;
   }
 }
 
@@ -488,7 +500,12 @@ export function createHud(regions: HudRegions, callbacks: HudCallbacks, history:
     },
     { at: DESERT_JAR.fieldCapacityMm / DESERT_JAR.saturationMm, title: `Field capacity ${formatFixed(DESERT_JAR.fieldCapacityMm, 1)} mm` },
   ]);
-  const gauges = el('span', { class: 'gauge-set' }, soilGauge.root, desertGauge.root);
+  const alpineWilting = isC3Plant(ALPINE_JAR.plant) ? ALPINE_JAR.plant.wiltingPointMm : 0;
+  const alpineGauge = gauge(`Water in the grit and gravel, 0–${formatFixed(ALPINE_JAR.saturationMm, 1)} mm`, [
+    { at: alpineWilting / ALPINE_JAR.saturationMm, title: `Wilting point ${formatFixed(alpineWilting, 1)} mm` },
+    { at: ALPINE_JAR.fieldCapacityMm / ALPINE_JAR.saturationMm, title: `Field capacity ${formatFixed(ALPINE_JAR.fieldCapacityMm, 1)} mm` },
+  ]);
+  const gauges = el('span', { class: 'gauge-set' }, soilGauge.root, desertGauge.root, alpineGauge.root);
   const soil = readout('Soil water', 'mm', gauges);
   const moss = readout('Moss', 'g fresh');
   const succulent = readout('Succulent', 'g dry');
@@ -606,15 +623,18 @@ export function createHud(regions: HudRegions, callbacks: HudCallbacks, history:
     if (jar.id === shownJar) return;
     shownJar = jar.id;
     const desert = jar.plant.kind === 'succulent';
+    const alpine = jar.plant.kind === 'cushion';
     soil.setLabel(desert ? 'Sand water' : 'Soil water');
-    soilGauge.root.hidden = desert;
+    soilGauge.root.hidden = desert || alpine;
     desertGauge.root.hidden = !desert;
+    alpineGauge.root.hidden = !alpine;
     moss.root.hidden = desert;
+    moss.setLabel(alpine ? 'Cushion plant' : 'Moss');
     succulent.root.hidden = !desert;
     leafWater.root.hidden = !desert;
     acid.root.hidden = !desert;
     pores.setLabel(desert ? 'Sand pores' : 'Soil pores');
-    const surface = desert ? 'the gravel' : 'the moss';
+    const surface = desert ? 'the gravel' : alpine ? 'the soil' : 'the moss';
     setAttr(pourButton, 'title', `Lift the cork and pour ${POUR_INCREMENT_ML} mL onto ${surface}`);
     setAttr(floodChip, 'title', desert ? 'Water stands over the gravel' : 'Water stands over the soil');
     waterTable.root.title = `Height of the free water above (+) or below (−) the ${desert ? 'gravel' : 'soil'} surface`;
@@ -625,7 +645,9 @@ export function createHud(regions: HudRegions, callbacks: HudCallbacks, history:
       : '';
     water.root.title = desert
       ? 'Liquid, vapour, dew, the water in the succulent’s leaves and the hydrogen bound in biomass, as grams of H₂O'
-      : 'Liquid, vapour, dew, moss tissue water and the hydrogen bound in biomass, as grams of H₂O';
+      : alpine
+        ? 'Liquid, vapour, dew, the cushion plant’s tissue water and the hydrogen bound in biomass, as grams of H₂O'
+        : 'Liquid, vapour, dew, moss tissue water and the hydrogen bound in biomass, as grams of H₂O';
   }
 
   return {
@@ -657,6 +679,7 @@ export function createHud(regions: HudRegions, callbacks: HudCallbacks, history:
       const jar = jarType(state.jarType);
       showJar(jar);
       const desert = jar.plant.kind === 'succulent';
+      const alpine = jar.plant.kind === 'cushion';
       const hydro = hydrologyOf(state.soilWaterMm, state.standingWaterMm, jar);
       floodChip.hidden = hydro.standingCm <= 0;
       const tooHumid = isTooHumid(jar, state.relativeHumidity);
@@ -678,7 +701,7 @@ export function createHud(regions: HudRegions, callbacks: HudCallbacks, history:
 
       // Pools.
       const onset = jar.decomposers.anoxiaOnsetSaturation;
-      const dryBelow = desert ? (jar.surfaceDryBelowMm ?? 0) : jar.plant.kind === 'moss' ? jar.plant.wiltingPointMm : 0;
+      const dryBelow = desert ? (jar.surfaceDryBelowMm ?? 0) : isC3Plant(jar.plant) ? jar.plant.wiltingPointMm : 0;
       const soilNote =
         state.soilWaterMm < dryBelow
           ? desert
@@ -690,7 +713,7 @@ export function createHud(regions: HudRegions, callbacks: HudCallbacks, history:
               ? 'waterlogged'
               : '';
       soil.set(formatFixed(state.soilWaterMm, 1), soilNote);
-      (desert ? desertGauge : soilGauge).set(state.soilWaterMm / jar.saturationMm);
+      (desert ? desertGauge : alpine ? alpineGauge : soilGauge).set(state.soilWaterMm / jar.saturationMm);
 
       // Water.
       waterTable.set(formatWaterLevel(hydro), describeWater(hydro, view.canopyTopCm, jar));
@@ -712,10 +735,14 @@ export function createHud(regions: HudRegions, callbacks: HudCallbacks, history:
           : hydro.standingCm > 0
             ? desert
               ? 'The sand is saturated: microbes in it have stopped breathing, and a drowned succulent trades gas 85 % more slowly.'
-              : 'The substrate is saturated: microbes in the soil and litter have stopped breathing, and drowned moss trades gas 85 % more slowly.'
+              : alpine
+                ? 'The substrate is saturated: microbes in the grit and litter have stopped breathing, and a drowned cushion plant trades gas 85 % more slowly.'
+                : 'The substrate is saturated: microbes in the soil and litter have stopped breathing, and drowned moss trades gas 85 % more slowly.'
             : desert
               ? 'Each pour first wets the sand and gravel to field capacity, which is low; the rest drains to the bottom, where the water table rises.'
-              : 'Each pour first soaks the soil to field capacity; the rest drains to the clay balls, where the water table rises.',
+              : alpine
+                ? 'Each pour first wets the grit to field capacity, which is low; the rest drains to the gravel at the bottom, where the water table rises.'
+                : 'Each pour first soaks the soil to field capacity; the rest drains to the clay balls, where the water table rises.',
       );
       if (desert && jar.plant.kind === 'succulent') {
         const hydration = succulentHydration(state, jar.plant);
@@ -745,7 +772,7 @@ export function createHud(regions: HudRegions, callbacks: HudCallbacks, history:
         sealNote,
         view.sealed
           ? 'Sealed: only light crosses the glass.'
-          : 'Open: CO₂, O₂ and water vapour diffuse through the neck to and from 20 °C, 50 % RH room air.',
+          : `Open: CO₂, O₂ and water vapour diffuse through the neck to and from ${integer.format(jar.climate.roomAirTempC)} °C, ${integer.format(jar.climate.roomAirRelativeHumidity)} % RH room air.`,
       );
       const lagging = view.playing && view.achievedSpeedRatio < 0.9;
       speedNote.hidden = !lagging;

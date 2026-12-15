@@ -12,10 +12,11 @@ well-established facts for that reason.
 Rules the guide follows:
 
 - "What it is" states only general facts, for a reader of about ten: no
-  species-specific claims, statistics or invented numbers. The one exception
-  is the desert jar's woodlouse (added in 0.6.0), whose species is named,
-  Armadillo officinalis; its rows stay **pending review**, as do all the
-  desert jar's rows.
+  species-specific claims, statistics or invented numbers. The two exceptions
+  are the desert jar's woodlouse (added in 0.6.0), whose species is named,
+  Armadillo officinalis, and the alpine jar's springtail (added in 0.7.0),
+  Folsomia quadrioculata. Their rows stay **pending review**, as do all the
+  desert and alpine jars' rows.
 - A number (in figures or in words) appears in "What it is" only where the row
   below rates the claim **high**. A unit test enforces this, and checks that
   every "What it is" sentence appears in this file word for word.
@@ -192,6 +193,82 @@ at night.
 | In damp, still air, a succulent’s roots and leaves can rot, and moulds can grow. | Succulents kept in humid, poorly ventilated conditions are prone to rots and fungal disease. | high | Horticulture extension guidance on succulent care | pending review |
 | With its cork in, a desert jar keeps all its water, so the air grows more and more humid. | In a closed container evaporated water cannot escape, so the air approaches saturation. | high | Physics of closed systems | pending review |
 
+### Standing water, in the alpine jar
+
+The alpine jar has no peat and no moss either. Its first sentence differs; its
+third is the desert jar's, and the other two are the moss jar's, all listed
+above.
+
+| Sentence | Claim | Confidence | Suggested source | Review |
+| --- | --- | --- | --- | --- |
+| This water sits on top because every pore in the grit below is already full. | Water ponds on a saturated substrate. | high | Soil science textbook (infiltration) | pending review |
+
+### Air, in the alpine jar
+
+One sentence differs; the other two are the moss jar's, listed above.
+
+| Sentence | Claim | Confidence | Suggested source | Review |
+| --- | --- | --- | --- | --- |
+| In a sealed jar, the cushion plant puts back the oxygen that animals and rotting leaves use up. | Photosynthesis replaces the oxygen used by respiration and decomposition. | high | Biology textbook | pending review |
+
+### Springtail (alpine jar)
+
+Folsomia quadrioculata was chosen because it is a widespread springtail of
+cold soils, common in the Arctic and on high mountains as well as in cool
+forests, and it lives in the soil and leaf litter, as the jar's springtails
+do. Springtails that live on snow or ice were considered and set aside,
+because the jar has neither: the snow fleas (Hypogastrura species), which
+gather in swarms on melting snow, and the glacier flea (Desoria saltans),
+which lives on glacier ice.
+
+| Sentence | Claim | Confidence | Suggested source | Review |
+| --- | --- | --- | --- | --- |
+| This springtail, Folsomia quadrioculata, lives in the soil of cold northern lands and high mountains. | F. quadrioculata is a Holarctic soil and litter springtail, common in arctic and alpine soils (and found in cool temperate forests too). | medium | Collembola checklist or species account (for example a regional Collembola fauna); arctic soil-fauna studies | pending review |
+| Like other springtails, it is a tiny six-legged animal, related to insects. | Springtails (Collembola) are small hexapods, closely related to insects. | high | Invertebrate zoology textbook | pending review |
+| It stays active in cold soil, near freezing, when many small animals have slowed right down. | Cold-climate springtails, this species included, stay active at low soil temperatures, close to 0 °C. | medium | Ecophysiology study of cold tolerance in arctic or alpine Collembola | pending review |
+| Like many springtails, it eats moulds and rotting plant matter in the soil and leaf litter. | F. quadrioculata, like many soil springtails, feeds on fungal hyphae and decaying plant material. | medium | Study of Collembola feeding (for example gut-content or food-choice studies); species account | pending review |
+
+### Cushion plant (alpine jar)
+
+The jar's plant is a mossy saxifrage: one of the saxifrages, such as
+Saxifraga hypnoides and the tufted saxifrage, S. cespitosa, that grow as low,
+moss-like cushions on mountain rock and grit. A mossy saxifrage was chosen
+because it is a real cushion plant small enough for a 2 L jar, and the card
+says outright that it is not a moss, which its name and look suggest.
+
+| Sentence | Claim | Confidence | Suggested source | Review |
+| --- | --- | --- | --- | --- |
+| A cushion plant grows as a low, tight dome of short shoots, packed closely together. | Cushion plants are a growth form of compact, hemispherical domes of densely packed short shoots. | high | Alpine plant ecology textbook (growth forms) | pending review |
+| Its low dome stays out of the worst wind, and in sunshine it gets warmer than the air. | The cushion form keeps out of the strongest wind near the ground, and in sun its surface warms well above the air temperature. | high | Alpine plant ecology textbook (microclimate of cushion plants) | pending review |
+| The jar’s plant is a mossy saxifrage: a flowering plant, not a moss, with soft, moss-like leaves. | Mossy saxifrages (for example S. hypnoides and S. cespitosa) are flowering plants named for their moss-like cushions of soft leaves. | high | Flora, or botanic garden guide to saxifrages | pending review |
+| Like other plants, it makes food from light, carbon dioxide and water, but more slowly in the cold. | Photosynthesis slows at low temperatures; alpine plants are partly adapted to the cold, but still make food more slowly at 6 to 12 °C than near their best temperature. | medium | Plant physiology textbook (temperature and photosynthesis); alpine plant ecology textbook | pending review |
+
+### Lichen (alpine jar)
+
+| Sentence | Claim | Confidence | Suggested source | Review |
+| --- | --- | --- | --- | --- |
+| A lichen is a fungus and an alga living together. | A lichen is a partnership of a fungus with a partner that makes food from light, usually a green alga. In some lichens the partner is a cyanobacterium instead, and many lichens also hold a yeast; the plain sentence leaves these out. | medium | Lichenology textbook; botanic garden guide to lichens | pending review |
+| The alga makes food from light, and the fungus shelters it and soaks up water. | The photosynthetic partner supplies sugars to the fungus; the fungus makes up most of the lichen's body, shields its partner and takes up water and minerals. | high | Lichenology textbook | pending review |
+| Lichens crust bare rock and bark in grey, yellow and orange patches, and grow very slowly. | Crust-forming lichens grow on rock and bark, in many colours including grey, yellow and orange, and grow slowly. | high | Lichen field guide; lichen growth-rate studies | pending review |
+| They can dry out completely, then start growing again once rain or dew wets them. | Lichens are desiccation tolerant: they survive drying out and start photosynthesising again when rain or dew rewets them. "Completely" is loose: an air-dry lichen still holds a little water. | medium | Lichenology textbook (water relations) | pending review |
+
+### Alpine soil (alpine jar)
+
+| Sentence | Claim | Confidence | Suggested source | Review |
+| --- | --- | --- | --- | --- |
+| High on mountains, soil is often thin and gritty: mostly small bits of broken rock, called grit. | Mountain soils are often shallow and coarse, made largely of weathered rock fragments. Not all are: alpine meadows can have deeper soils, rich in organic matter. | medium | Soil science textbook (mountain soils); alpine ecology textbook | pending review |
+| The gaps between the grains, called pores, are wide, so water drains through quickly. | Coarse-textured soils have large pores and drain quickly. | high | Soil science textbook (soil texture and water) | pending review |
+| On top lies a thin, dark layer of organic matter: crumbly, rotting bits of plants. | Many mountain soils have a thin organic layer over mineral material, as the jar does. | medium | Soil science textbook (soil horizons) | pending review |
+| At the bottom, gravel, made of bigger bits of rock, leaves gaps where extra water can collect. | Gravel has wide pores, so water that drains down through the jar collects there. | high | Soil physics textbook; terrarium-building guide | pending review |
+
+### The cold (alpine jar)
+
+| Sentence | Claim | Confidence | Suggested source | Review |
+| --- | --- | --- | --- | --- |
+| The higher up a mountain you go, the colder the air usually gets. | Air temperature usually falls with height above sea level. | high | Meteorology textbook | pending review |
+| Cold slows living things down, so plants make food and decomposers break down leaves more slowly. | Lower temperatures slow metabolism, including photosynthesis and decomposition. | high | Biology or ecology textbook (temperature and metabolic rate; decomposition) | pending review |
+| The colder it is, the less water can stay as vapour, so dew forms more easily in cold air. | The saturation vapour pressure falls as temperature falls, so cold air reaches saturation with less water vapour in it and condensation starts sooner. | high | Meteorology textbook | pending review |
+
 ## In this model (real-world second sentences)
 
 | Sentence | Claim | Confidence | Suggested source | Review |
@@ -203,15 +280,20 @@ at night.
 | A real woodlouse slowly loses water through its shell, so it needs damp shelter to rest in. | Terrestrial isopods lose water through the cuticle and their breathing surfaces, and seek humid refuges. | high | Review of woodlouse water balance and behaviour | pending review |
 | A real plant like this breaks down some of its stored starch each night to make the acid. | In CAM plants, starch or sugar is broken down at night to make PEP, the molecule that captures CO₂ as acid. | high | Plant physiology textbook (CAM) | pending review |
 | In a real sealed desert jar, damp air could make the succulent rot. | High humidity in a closed container encourages rot in succulents. | high | Horticulture extension guidance on succulent care | pending review |
+| A real cushion plant flowers, sets seed and slowly widens its dome. | Cushion plants flower and set seed, and their cushions grow outward slowly over many years. | high | Alpine plant ecology textbook | pending review |
+| A real lichen makes food in the light and uses oxygen, as plants do, but very slowly. | Lichens photosynthesise and respire, at low rates. | high | Lichenology textbook (physiology) | pending review |
+| A real mountain night can freeze the soil and coat the plants with frost. | Night frost is common high on mountains, even in summer. | high | Alpine ecology textbook; mountain climatology | pending review |
 
 The other second sentences restate the model, not the world ("So the
 springtails never grow or have young, and there are always 30", "So each has
 the same share of empty space…", "So the glass cools and warms on the same
 daily rhythm…", "In between, its size stays the same…", "So when soil here is
 waterlogged, its decay simply stops…", "In other words, the pill bugs never
-grow or have young", and in the desert jar "The stone takes up no room in the
+grow or have young", in the desert jar "The stone takes up no room in the
 air space" and "So the sand drains fast only in that it holds little water
-against gravity").
+against gravity", and in the alpine jar "So the springtails never grow or have
+young, and there are always 36" and "So the grit drains fast only in that it
+holds little water against gravity").
 
 Standing water's two sentences are both lines of Simplifications: the soil
 never becomes water-repellent (its "What it is" names dry peat as a second
@@ -239,6 +321,11 @@ general statements it makes about the real world along the way.
 | …its stored acid is used up, so it opens its pores a little to take carbon dioxide from the air. | Late in the day, once the acid is used up, CAM plants can open their stomata and fix CO₂ from the air directly. | medium | Plant physiology textbook (the phases of CAM) | pending review |
 | …so roots and the life in the sand can breathe. | Air-filled pores supply oxygen to roots and soil organisms. | high | Soil science textbook (soil aeration) | pending review |
 | The cork is in, so the water vapour has nowhere to go. | A closed container keeps its water vapour. | high | Physics of closed systems | pending review |
+| …but this springtail stays active in the cold. | Cold-climate springtails stay active at low temperatures. | medium | As the alpine springtail row above | pending review |
+| …making food and giving off oxygen, but slowly: its leaves are only N °C. | Photosynthesis slows at low temperatures. | medium | As the cushion plant row above | pending review |
+| It is light, so a real lichen could be making a little food now. / It is dark, so a real lichen would make no food now. | Lichens photosynthesise in the light, while moist, and not in the dark. | high | Lichenology textbook (physiology) | pending review |
+| The soil is N °C, so its decomposers work slowly. | Decomposition slows in cold soil. | high | Soil ecology textbook (temperature and decomposition) | pending review |
+| …in air this cold, the vapour is close to its limit, so dew forms easily on the glass. | Cold air reaches saturation with little vapour, so humid cold air condenses on surfaces with little further cooling. | high | Meteorology textbook | pending review |
 
 ## Left out for lack of confidence
 
@@ -277,3 +364,18 @@ disputed, or would need a number we could not stand behind:
   which the model gives CAM.
 - **How humid is too humid for a real succulent.** The 90 % limit is the
   model's, and the card always calls it that.
+- **More about Folsomia quadrioculata.** How cold it can stand, its life
+  cycle, its exact range and how many live in a patch of soil are left out
+  until they are checked. The 10 % and 1.5 % oxygen thresholds that send it
+  still are the model's, and the cards present them as what the springtails
+  here need, not as measured biology.
+- **Which mossy saxifrage.** The card names the group, not a species, and
+  leaves out how fast a real cushion grows, how much warmer than the air it
+  gets in sunshine, and how its rate of making food compares with a moss's.
+- **The other partners in a lichen.** That some lichens pair a fungus with a
+  cyanobacterium rather than an alga, and that many also hold a yeast, is left
+  out of the one plain sentence (its row says so). How fast lichens grow,
+  often given in millimetres a year, is left out too.
+- **How much colder the air gets higher up.** The guide says only that it
+  usually gets colder; the average figure, and how it varies with weather and
+  humidity, is left out.

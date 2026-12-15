@@ -7,11 +7,12 @@
  */
 import { describe, expect, it } from 'vitest';
 import reference from './fixtures/classic-0.5.2-reference.json';
+import DESERT_061 from './fixtures/desert-0.6.1.jar.json?raw';
 import { shelterFor } from '../src/render/habitat';
 import { SAVE_MESSAGES, jarDocument, jarValidator, savedFluxNames, type ReadResult } from '../src/save/jarFile';
 import { importFile, startup } from '../src/save/session';
 import { SAVE_KEYS, type StorageLike } from '../src/save/storage';
-import { CLASSIC_JAR, DESERT_JAR } from '../src/simulation/jarTypes';
+import { ALPINE_JAR, CLASSIC_JAR, DESERT_JAR } from '../src/simulation/jarTypes';
 import { freshJar, play, pour, running, saveDoc, saveText, type Running } from './save-harness';
 import type { JarHost } from '../src/save/session';
 import type { LiveJar } from '../src/save/jarFile';
@@ -36,6 +37,13 @@ function expectRejected(input: Doc, problem: string, detail?: RegExp): void {
 /** A desert jar a day and a half on, its woodlouse in or near its burrow. */
 function desertJar(): Running {
   const jar = freshJar({ jarType: 'desert' });
+  play(jar, 36, 60, 1);
+  return jar;
+}
+
+/** An alpine jar a day and a half on, as the app starts one: sealed, by a window. */
+function alpineJar(): Running {
+  const jar = freshJar({ jarType: 'alpine' });
   play(jar, 36, 60, 1);
   return jar;
 }
@@ -127,6 +135,20 @@ describe('saves written before jar types', () => {
   });
 });
 
+describe('saves written by earlier versions with jar types', () => {
+  it('load as they were saved: a desert jar from 0.6.1 needs no migration, and saves again unchanged', () => {
+    const original = JSON.parse(DESERT_061);
+    expect([original.appVersion, original.schemaVersion, original.jarType]).toEqual(['0.6.1', 2, 'desert']);
+    const result = read(DESERT_061);
+    if (!result.ok) throw new Error(result.detail);
+    expect(result.migrations).toBe(0);
+    expect(result.saved.appVersion).toBe('0.6.1');
+    expect(result.saved.jar.state.jarType).toBe('desert');
+    const again = jarDocument(result.saved.jar, { name: original.name, createdAt: new Date(original.createdAt) });
+    expect(JSON.stringify(again.state)).toBe(JSON.stringify(original.state));
+  });
+});
+
 describe('the jar type', () => {
   it('is written in the header, and a moss jar keeps the state every earlier version wrote', () => {
     const classic = saveDoc(freshJar());
@@ -170,7 +192,7 @@ describe('the jar type', () => {
 
   it('refuses a kind of jar this app does not have, and says so', () => {
     const base = saveDoc(freshJar());
-    for (const unknown of ['alpine', 'Classic', 'DESERT', '', 'toString', 'constructor', 'hasOwnProperty']) {
+    for (const unknown of ['tropical', 'Alpine', 'Classic', 'DESERT', '', 'toString', 'constructor', 'hasOwnProperty']) {
       expectRejected(edited(base, ['jarType'], unknown), 'unknownJarType', /is not a kind of jar this app has/);
     }
     expect(SAVE_MESSAGES.unknownJarType).toBe(
@@ -272,6 +294,107 @@ describe('a desert jar is checked against the desert jar’s limits', () => {
   });
 });
 
+describe('an alpine jar is checked against the alpine jar’s limits', () => {
+  const base = (): Doc => saveDoc(alpineJar());
+
+  it('saves and loads as it was, its cushion plant in the moss pool and its springtails as they were', () => {
+    const jar = alpineJar();
+    const text = saveText(jar, 'Cold one');
+    const result = read(text);
+    if (!result.ok) throw new Error(result.detail);
+    const { state } = result.saved.jar;
+    expect(state.jarType).toBe('alpine');
+    expect(state.mossBiomassGrams).toBeGreaterThan(0);
+    expect([state.succulentDryGrams, state.succulentWaterGrams, state.storedAcidUmol]).toEqual([0, 0, 0]);
+    expect(result.saved.jar.fauna.isopods).toHaveLength(0);
+    expect(result.saved.jar.fauna.springtails).toHaveLength(ALPINE_JAR.animals.springtails);
+    expect(JSON.parse(text).state).toEqual(jarDocument(result.saved.jar, { name: 'Cold one', createdAt: new Date(0) }).state);
+    const boundary = Object.keys(JSON.parse(text).state.ledger.boundary);
+    expect(boundary).toEqual(savedFluxNames(ALPINE_JAR));
+    expect(boundary).toContain('photosynthesis');
+    expect(boundary).not.toContain('camUptake');
+  });
+
+  it('opens into a running jar of another type as an alpine jar, and saves again to the same file', async () => {
+    const text = saveText(alpineJar(), 'Cold one');
+    const host = new Host(desertJar());
+    const result = await importFile(host, new Blob([text], { type: 'application/json' }));
+    expect(result.ok).toBe(true);
+    expect(host.jar.state.jarType).toBe('alpine');
+    expect(host.jar.world.isopods).toHaveLength(0);
+    expect(host.jar.world.springtails).toHaveLength(36);
+    expect(saveText(host.jar, 'Cold one')).toBe(text);
+  });
+
+  it('refuses more water than its grit and gravel hold, though a moss jar’s peat would hold it', () => {
+    const limit = ALPINE_JAR.saturationMm;
+    expect(limit).toBeLessThan(CLASSIC_JAR.saturationMm);
+    const value = (limit + CLASSIC_JAR.saturationMm) / 2;
+    // The limit is the alpine jar's saturation, ≈ 31.5 mm (the moss jar's is 50 mm).
+    expectRejected(edited(base(), ['state', 'pools', 'soilWaterMm'], value), 'invalid', new RegExp(`soilWaterMm = ${value} is outside 0 … ${Math.floor(limit)}\\.`));
+  });
+
+  it('refuses any woodlice or pill bugs, and any springtail count but its 36', () => {
+    const doc = base();
+    const moss = saveDoc(freshJar());
+    expectRejected(edited(doc, ['state', 'fauna', 'isopods'], [moss.state.fauna.isopods[0]]), 'invalid', /lists 1 woodlice, but living and drowned together must be the 0/);
+    expectRejected(
+      edited(doc, ['state', 'fauna', 'springtails'], doc.state.fauna.springtails.slice(0, 30)),
+      'invalid',
+      /lists 30 springtails, but living and drowned together must be the 36/,
+    );
+  });
+
+  it('keeps each springtail in its own home: the alpine jar has its own split between surface, soil and glass', () => {
+    const doc = base();
+    const homes: string[] = doc.state.fauna.springtails.map((st: Doc) => st.home);
+    expect(homes.filter((h) => h === 'surface')).toHaveLength(14);
+    expect(homes.filter((h) => h === 'soil')).toHaveLength(16);
+    expect(homes.filter((h) => h === 'glass')).toHaveLength(6);
+    const index = homes.indexOf('soil');
+    expectRejected(edited(doc, ['state', 'fauna', 'springtails', index, 'home'], 'surface'), 'invalid', new RegExp(`home must be "soil" for springtail ${index}`));
+  });
+
+  it('judges the springtails’ health by its own oxygen bands, not the moss jar’s', () => {
+    const alpine = base();
+    const moss = saveDoc(freshJar());
+    const healthy = (doc: Doc, o2Ppm: number): Doc => edited(edited(doc, ['state', 'pools', 'o2Ppm'], o2Ppm), ['state', 'healthMemory'], 'optimal');
+    // At 11 % O₂ the moss jar's animals must be still (below 12 %), the alpine jar's need not be
+    // (below 10 %): the alpine file passes that check and fails only its ledger, as O₂ was edited.
+    expectRejected(healthy(moss, 110_000), 'invalid', /healthMemory "optimal" is impossible with O₂ at 110000 ppm \(at least "hypoxic_torpor"\)/);
+    const result = read(healthy(alpine, 110_000));
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.detail).not.toMatch(/healthMemory/);
+      expect(result.detail).toMatch(/ledger/);
+    }
+    expectRejected(healthy(alpine, 95_000), 'invalid', /healthMemory "optimal" is impossible with O₂ at 95000 ppm \(at least "hypoxic_torpor"\)/);
+    expectRejected(
+      edited(edited(alpine, ['state', 'pools', 'o2Ppm'], 12_000), ['state', 'healthMemory'], 'hypoxic_torpor'),
+      'invalid',
+      /healthMemory "hypoxic_torpor" is impossible with O₂ at 12000 ppm \(at least "lethal_anoxia"\)/,
+    );
+  });
+
+  it('must match what the file holds: a moss or desert jar called an alpine jar is refused, and the reverse', () => {
+    const moss = saveDoc(freshJar());
+    const desert = saveDoc(desertJar());
+    const alpine = base();
+    // The moss jar's 32 mm of soil water is more than the alpine jar's grit and gravel hold.
+    expectRejected(edited(moss, ['jarType'], 'alpine'), 'invalid', /soilWaterMm = 32 is outside 0 … 31\./);
+    const drier = edited(edited(moss, ['jarType'], 'alpine'), ['state', 'pools', 'soilWaterMm'], 9);
+    expectRejected(drier, 'invalid', /lists 2 woodlice, but living and drowned together must be the 0/);
+    expectRejected(edited(desert, ['jarType'], 'alpine'), 'invalid', /succulentDryGrams belongs to a jar with a succulent plant, not an alpine jar/);
+    expectRejected(edited(alpine, ['jarType'], 'classic'), 'invalid', /lists 0 pill bugs, but living and drowned together must be the 2/);
+    expectRejected(edited(alpine, ['jarType'], 'desert'), 'invalid', /mossBiomassGrams belongs to a jar with a moss plant, not a desert jar/);
+  });
+
+  it('refuses a burrow it does not have: no springtail or woodlouse can shelter in it', () => {
+    expect(shelterFor(ALPINE_JAR)).toBeNull();
+    expect(ALPINE_JAR.animals.isopods).toBe(0);
+  });
+});
+
 describe('opening a jar of another type', () => {
   it('loads a desert file into a moss jar as a desert jar, and a moss file into a desert jar as a moss jar', async () => {
     const desertText = saveText(desertJar(), 'Dry one');
@@ -297,7 +420,7 @@ describe('opening a jar of another type', () => {
     const host = new Host(desert);
     const before = saveText(desert);
     const doc = saveDoc(freshJar());
-    doc.jarType = 'alpine';
+    doc.jarType = 'tropical';
     const result = await importFile(host, new Blob([JSON.stringify(doc)], { type: 'application/json' }));
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.message).toBe(SAVE_MESSAGES.unknownJarType);
