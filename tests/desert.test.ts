@@ -25,9 +25,10 @@ import {
   type TerrariumState,
 } from '../src/simulation/engine';
 import { habitatFor } from '../src/render/habitat';
-import { inBurrow } from '../src/render/fauna';
+import { WOODLOUSE_JUMP_MAX_PACE, inBurrow, updateFauna, type IsopodMode } from '../src/render/fauna';
+import { jarValidator, restoreLiveJar } from '../src/save/jarFile';
 import { expectConserved, independentTotals, type IndependentTotals } from './helpers';
-import { frame, freshJar, play, pour, syphon, toggleSeal, type Running } from './save-harness';
+import { fingerprint, frame, freshJar, play, pour, running, saveText, syphon, toggleSeal, type Running } from './save-harness';
 
 const HOUR = 60;
 const DAY = 1440;
@@ -334,29 +335,123 @@ function woodlouseShares(light: LightLevelName, simMinutesPerFrame: number, faun
   return { daySheltering: dayIn / dayAll, nightOut: nightOut / nightAll };
 }
 
+/** Every change of mode the woodlouse makes, frame by frame ("sheltering→emerging"), over this many frames. */
+function woodlouseMoves(jar: Running, frames: number, simMinutesPerFrame: number, faunaMinutesPerFrame: number): Set<string> {
+  const moves = new Set<string>();
+  let last: IsopodMode = jar.world.isopods[0]!.mode;
+  for (let i = 0; i < frames; i++) {
+    frame(jar, simMinutesPerFrame, faunaMinutesPerFrame);
+    const mode = jar.world.isopods[0]!.mode;
+    if (mode !== last) moves.add(`${last}→${mode}`);
+    last = mode;
+  }
+  return moves;
+}
+
 describe('the woodlouse', () => {
   // The fauna live on the simulation clock, capped at one minute per second
   // (main.ts): at 10 min/s they see a tenth of each simulated minute, at the
-  // default 1 h/s a sixtieth.
-  const paces = [
+  // default 1 h/s a sixtieth, at 1 d/s a 1440th. Whether the woodlouse shelters
+  // follows the jar's own clock, and where it cannot walk there in time it
+  // jumps (fauna.ts, keepPace). From 1 h/s, frames are as the app runs them at
+  // 60 frames a second.
+  const PACES = [
+    ['real time', 1, 1],
     ['10 min/s', 1, 0.1],
     ['1 h/s (the default)', 1, 1 / 60],
+    ['1 d/s', 24, 1 / 60],
   ] as const;
-  for (const [pace, sim, fauna] of paces) {
-    for (const light of ['dim', 'window', 'bright'] as const) {
+  // On a damp surface by a window, at real time: 87.0 % of daylight in its burrow
+  // (it comes out in the dusk and goes home in the dawn light), and all night out.
+  const REAL_TIME = { daySheltering: 0.87, nightOut: 1 };
+
+  it('at real time, by a window, spends 87 % of daylight in its burrow and the whole night out', () => {
+    const { daySheltering, nightOut } = woodlouseShares('window', 1, 1);
+    expect(daySheltering).toBeCloseTo(REAL_TIME.daySheltering, 2);
+    expect(nightOut).toBe(REAL_TIME.nightOut);
+  });
+
+  for (const [pace, sim, fauna] of PACES) {
+    it(`keeps within 10 points of real time at ${pace}, by a window on a damp surface`, () => {
+      const { daySheltering, nightOut } = woodlouseShares('window', sim, fauna);
+      expect(Math.abs(daySheltering - REAL_TIME.daySheltering), `daylight in its burrow ${daySheltering}`).toBeLessThanOrEqual(0.1);
+      expect(Math.abs(nightOut - REAL_TIME.nightOut), `night out ${nightOut}`).toBeLessThanOrEqual(0.1);
+    });
+    for (const light of ['dim', 'bright'] as const) {
       it(`spends most of the day in its burrow and most of the night out, at ${pace} in ${light} light`, () => {
         const { daySheltering, nightOut } = woodlouseShares(light, sim, fauna);
         expect(daySheltering).toBeGreaterThan(0.6);
-        expect(nightOut).toBeGreaterThan(0.65);
+        expect(nightOut).toBeGreaterThan(0.9);
       });
     }
+    it(`stays in its burrow, night and day, while the surface is dry, at ${pace}`, () => {
+      const { daySheltering, nightOut } = woodlouseShares('bright', sim, fauna, { soilWaterMm: 0.6 });
+      expect(habitatFor(desert({ soilWaterMm: 0.6 })).surfaceDry).toBe(true);
+      expect(daySheltering).toBe(1);
+      expect(nightOut).toBe(0);
+    });
   }
 
-  it('stays in its burrow, night and day, while the surface is dry', () => {
-    const { daySheltering, nightOut } = woodlouseShares('bright', 1, 0.1, { soilWaterMm: 0.6 });
-    expect(habitatFor(desert({ soilWaterMm: 0.6 })).surfaceDry).toBe(true);
-    expect(daySheltering).toBe(1);
-    expect(nightOut).toBe(0);
+  it('faster than a day a second, stays in its burrow while day and night flash past', () => {
+    expect(WOODLOUSE_JUMP_MAX_PACE).toBe(2 * DAY);
+    for (const sim of [7 * 24, 30 * 24]) {
+      // 1 wk/s and 1 mo/s: 168 and 720 jar minutes a frame.
+      const { daySheltering, nightOut } = woodlouseShares('window', sim, 1 / 60);
+      expect(daySheltering).toBe(1);
+      expect(nightOut).toBe(0);
+    }
+  });
+
+  it('walks out and home at 10 min/s, and jumps from an hour a second', () => {
+    const walked = woodlouseMoves(freshJar({ jarType: 'desert' }), 3 * DAY, 1, 0.1);
+    expect(walked).toContain('sheltering→emerging');
+    expect(walked).toContain('emerging→walking');
+    expect(walked).toContain('retreating→sheltering');
+    expect(walked).not.toContain('sheltering→walking');
+    for (const [sim, fauna] of [[1, 1 / 60], [24, 1 / 60]] as const) {
+      const jumped = woodlouseMoves(freshJar({ jarType: 'desert' }), (3 * DAY) / sim, sim, fauna);
+      expect(jumped, `${sim} jar minutes a frame`).toContain('sheltering→walking');
+      expect([...jumped].some((move) => /^(walking|resting|retreating)→sheltering$/.test(move)), `${sim} jar minutes a frame`).toBe(true);
+    }
+  });
+
+  it('jumps the same way after a save and reload: where it is, its mode and the generator are all saved', () => {
+    const jar = freshJar({ jarType: 'desert' });
+    play(jar, 20, 24, 1 / 60); // at a day a second, to 15:00: in its burrow
+    expect(inBurrow(jar.world.isopods[0]!)).toBe(true);
+    const loaded = jarValidator.read(saveText(jar), 'file');
+    if (!loaded.ok) throw new Error(loaded.detail);
+    const copy = running(restoreLiveJar(loaded.saved.jar));
+    const moves = new Set<string>();
+    for (let i = 0; i < 150; i++) {
+      const before = jar.world.isopods[0]!.mode;
+      frame(jar, 24, 1 / 60);
+      frame(copy, 24, 1 / 60);
+      moves.add(`${before}→${jar.world.isopods[0]!.mode}`);
+      if (i % 10 === 9) expect(saveText(copy), `frame ${i}`).toBe(saveText(jar));
+    }
+    expect(moves).toContain('sheltering→walking'); // out at dusk…
+    expect([...moves].some((move) => /→sheltering$/.test(move) && !move.startsWith('sheltering'))).toBe(true); // …and home at dawn
+    expect(fingerprint(copy)).toBe(fingerprint(jar));
+    // A save taken just after a jump loads, and is the same jar.
+    const again = jarValidator.read(saveText(jar), 'file');
+    expect(again.ok).toBe(true);
+  });
+
+  it('leaves the moss and alpine jars’ animals as they were: they take no notice of the jar’s pace', () => {
+    for (const jarType of ['classic', 'alpine'] as const) {
+      const plain = freshJar({ jarType });
+      const paced = freshJar({ jarType });
+      const habitat = habitatFor(plain.state);
+      for (let i = 0; i < 900; i++) {
+        const light = i < 450 ? 1 : 0; // day, then night
+        updateFauna(plain.world, { habitat, light, health: 'optimal' }, 1 / 60, 1 / 60);
+        updateFauna(paced.world, { habitat, light, health: 'optimal', jarLight: 1 - light, jarPace: DAY }, 1 / 60, 1 / 60);
+      }
+      expect(paced.world.isopods, jarType).toEqual(plain.world.isopods);
+      expect(paced.world.springtails, jarType).toEqual(plain.world.springtails);
+      expect(paced.world.rng, jarType).toEqual(plain.world.rng);
+    }
   });
 
   it('heads home when the surface dries out at night', () => {

@@ -30,7 +30,11 @@
  * FAUNA_MAX_MINUTES_PER_SECOND so a pill bug still crawls at a legible pace
  * during a month-per-second time-lapse. Springtail hops and ripples are
  * ballistic and play out in real seconds, so a tap gets a reaction even while
- * time is paused.
+ * time is paused. The desert jar's woodlouse is the one exception to the
+ * capped clock: whether it shelters or comes out follows the jar's own clock
+ * (the light at the jar's time, and the surface), and when the jar's clock
+ * runs too far ahead for it to walk there, it jumps (see keepPace). Its
+ * walking and its animations stay on the capped clock.
  *
  * Coordinates are centimetres (see habitat.ts): x from the inner left wall,
  * y up from the soil surface.
@@ -224,9 +228,19 @@ export interface FaunaWorld {
 
 export interface FaunaEnvironment {
   readonly habitat: Habitat;
-  /** Light reaching the jar, from 0 (dark) to about 1.8 (grow light). */
+  /** Light reaching the jar, from 0 (dark) to about 1.8 (grow light), as shown (the display eases it in time-lapse). */
   readonly light: number;
   readonly health: HealthStatus;
+  /**
+   * The light at the jar's own time, not eased: a woodlouse with a burrow
+   * decides by it whether to shelter. Defaults to `light`.
+   */
+  readonly jarLight?: number;
+  /**
+   * How many minutes the jar's clock moves for each fauna minute: 1 at real
+   * time, 60 at an hour a second, 1440 at a day a second. Defaults to 1.
+   */
+  readonly jarPace?: number;
 }
 
 export interface Bounds {
@@ -480,6 +494,8 @@ export function updateFauna(world: FaunaWorld, env: FaunaEnvironment, minutes: n
   }
   for (const st of world.springtails) if (st.hop) advanceHop(world, st, seconds, env.habitat);
   let remaining = Math.max(0, minutes);
+  const shelter = env.habitat.shelter;
+  if (shelter && remaining > 1e-9) for (const iso of world.isopods) keepPace(world, iso, env, shelter);
   while (remaining > 1e-9) {
     const dt = Math.min(FAUNA_SUBSTEP_MINUTES, remaining);
     world.minutes += dt;
@@ -681,6 +697,68 @@ export function wantsShelter(light: number, habitat: Pick<Habitat, 'surfaceDry'>
 }
 
 /**
+ * A display rule, not biology. If walking to where it wants to be (its
+ * burrow, or out on the surface) would take the woodlouse more than this much
+ * of the jar's time (minutes), it jumps there instead. At 10 min/s it walks
+ * (the longest walk home takes about 70 jar minutes, and only from the far
+ * wall); from an hour a second it mostly jumps.
+ */
+export const WOODLOUSE_JUMP_AFTER_JAR_MINUTES = 60;
+/**
+ * A display rule, not biology. Faster than this (jar minutes per fauna minute:
+ * two days a second) a night lasts a few frames, too short to show it out, so
+ * it no longer jumps: it walks on the capped clock, which keeps it in its
+ * burrow while day and night flash past.
+ */
+export const WOODLOUSE_JUMP_MAX_PACE = 2 * 24 * 60;
+
+/**
+ * Keep a woodlouse with a burrow in step with the jar's own clock, once per
+ * update, before it moves. Whether it wants to be in its burrow follows the
+ * light at the jar's time and the surface (wantsShelter); it walks there on
+ * the capped fauna clock. When the jar's clock runs so far ahead that the walk
+ * would take more than WOODLOUSE_JUMP_AFTER_JAR_MINUTES of the jar's time, it
+ * jumps: home to its resting place under the stone, ready to stir after dark,
+ * or out to a spot on the surface drawn from the world's seeded generator. The
+ * jump is reproducible, and a save keeps it like any other move (where the
+ * woodlouse is, its mode and the generator's state). A tap's curl, a flood,
+ * torpor and the glass play out first: it jumps only from its burrow or from
+ * walking, resting or heading home.
+ */
+function keepPace(world: FaunaWorld, iso: Isopod, env: FaunaEnvironment, shelter: HabitatShelter): void {
+  const pace = env.jarPace ?? 1;
+  if (!(pace > 1) || pace > WOODLOUSE_JUMP_MAX_PACE) return;
+  const h = env.habitat;
+  if (env.health !== 'optimal' || iso.wall !== 0 || iso.curl > 0 || h.waterLevel > -FLOOD_ALERT_DEPTH_CM) return;
+  const home = wantsShelter(env.jarLight ?? env.light, h);
+  // Fauna minutes the walk there would take.
+  let walk: number;
+  if (home && (iso.mode === 'walking' || iso.mode === 'resting' || iso.mode === 'retreating')) {
+    walk = Math.abs(iso.x - shelter.mouthX) / (iso.speed * HOMEWARD_HURRY);
+  } else if (!home && (iso.mode === 'sheltering' || iso.mode === 'emerging')) {
+    walk = (iso.mode === 'sheltering' ? Math.max(0, iso.timer) : 0) + Math.max(0, iso.x - shelter.mouthX) / iso.speed;
+  } else {
+    return;
+  }
+  if (walk * pace <= WOODLOUSE_JUMP_AFTER_JAR_MINUTES) return;
+  if (home) {
+    iso.mode = 'sheltering';
+    iso.x = shelter.restX;
+    iso.y = burrowFloorAt(shelter, shelter.restX);
+    iso.facing = 1;
+    iso.timer = SHELTER_STIR_MINUTES;
+    return;
+  }
+  const b = isopodBounds(h);
+  const r = world.random;
+  iso.x = b.x0 + (b.x1 - b.x0) * r();
+  iso.y = mossSurfaceAt(h, iso.x);
+  iso.facing = r() < 0.5 ? -1 : 1;
+  iso.mode = 'walking';
+  iso.timer = 1.5 + 4.5 * r();
+}
+
+/**
  * A woodlouse with a burrow (the desert jar's Armadillo officinalis). It
  * spends the day in the scrape under its stone and comes out at dusk to forage
  * over the surface and the stone, heading home again at dawn — or as soon as
@@ -735,7 +813,8 @@ function behaveDesertIsopod(world: FaunaWorld, iso: Isopod, env: FaunaEnvironmen
   const b = isopodBounds(h);
   const alarmed = h.waterLevel > -FLOOD_ALERT_DEPTH_CM;
   const activity = isopodActivity(env.light);
-  const homeward = wantsShelter(env.light, h);
+  // Whether to shelter follows the jar's own clock; how briskly it walks, the light as shown.
+  const homeward = wantsShelter(env.jarLight ?? env.light, h);
   const ground = (): number => mossSurfaceAt(h, iso.x);
 
   switch (iso.mode) {

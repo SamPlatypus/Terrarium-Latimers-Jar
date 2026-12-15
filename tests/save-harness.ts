@@ -80,9 +80,12 @@ export function frame(jar: Running, simMinutes: number, faunaMinutes: number, re
     ran += chunk;
   }
   const habitat = habitatFor(jar.state);
-  const env = environmentAt(jar.state.simTimeMinutes, params);
+  const env = environmentAt(jar.state.simTimeMinutes, params, jarType(jar.state.jarType).climate);
+  const light = env.daylight * params.lightLevel;
   settleFauna(jar.world, habitat);
-  updateFauna(jar.world, { habitat, light: env.daylight * params.lightLevel, health: jar.state.healthStatus }, faunaMinutes, realSeconds);
+  // The jar's clock runs simMinutes for the animals' faunaMinutes, as main.ts couples them.
+  const jarPace = faunaMinutes > 0 ? simMinutes / faunaMinutes : 1;
+  updateFauna(jar.world, { habitat, light, health: jar.state.healthStatus, jarLight: light, jarPace }, faunaMinutes, realSeconds);
   const living = Math.max(0, jar.world.isopods.length - drownedCount(jar.world));
   if (living !== jar.state.isopodCount) jar.state = { ...jar.state, isopodCount: living };
 }

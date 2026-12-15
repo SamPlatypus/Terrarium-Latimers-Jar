@@ -871,14 +871,15 @@ function boot(): void {
     }
     if (state.healthStatus !== shownHealth) {
       shownHealth = state.healthStatus;
+      const { animals } = jarOf(state);
       forceEnv = true;
       markDirty();
       hud.announce(
         state.healthStatus === 'optimal'
           ? 'Oxygen has recovered: the fauna are active again.'
           : state.healthStatus === 'hypoxic_torpor'
-            ? 'Hypoxic torpor: oxygen is below 12 percent and the fauna have curled up.'
-            : 'Anoxic coma: oxygen is below 2 percent.',
+            ? `Hypoxic torpor: oxygen is below ${animals.oxygen.torporEnterPpm / 1e4} percent and the fauna have ${animals.isopods > 0 ? 'curled up' : 'gone still'}.`
+            : `Anoxic coma: oxygen is below ${animals.oxygen.comaEnterPpm / 1e4} percent.`,
       );
     }
     const humid = isTooHumid(jarOf(state), state.relativeHumidity);
@@ -919,11 +920,13 @@ function boot(): void {
     // Fauna live on the simulation clock, capped so they stay legible in time-lapse.
     const habitat = habitatFor(drawn);
     const faunaMinutes = playing ? elapsed * Math.min(speed.simMinutesPerSecond, faunaRate) : 0;
+    // How far the jar's clock runs ahead of the animals' (the desert woodlouse keeps pace with it).
+    const jarPace = speed.simMinutesPerSecond / Math.min(speed.simMinutesPerSecond, faunaRate);
     const hopping = world.springtails.some((st) => st.hop !== null);
     if (faunaMinutes > 0 || hopping || waterMoving || world.ripples.length > 0) {
       if (faunaMinutes > 0 || hopping) changed();
       settleFauna(world, habitat);
-      updateFauna(world, { habitat, light: shownAmbient, health: state.healthStatus }, faunaMinutes, elapsed);
+      updateFauna(world, { habitat, light: shownAmbient, health: state.healthStatus, jarLight: targetAmbient, jarPace }, faunaMinutes, elapsed);
       frameDirty = true;
     }
     // A drowning is for good: the engine stops counting that pill bug's breath.
