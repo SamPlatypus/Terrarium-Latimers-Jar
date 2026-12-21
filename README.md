@@ -3,10 +3,12 @@
 A sealed-terrarium micro-ecosystem simulator that runs entirely offline. The
 classic jar is 2.0 L of moss, leaf litter, two pill bugs and thirty
 springtails, closed with a cork; after that, only light crosses the glass.
-Since Phase 5a there is a second kind of jar, an open **desert jar** of sand
-and gravel with a succulent and one woodlouse under a stone. The simulation
-tracks every micromole of carbon, oxygen and water as it cycles through air,
-soil, dew and biomass.
+There are two other kinds of jar: since Phase 5a, an open **desert jar** of
+sand and gravel with a succulent and one woodlouse under a stone; and since
+Phase 5b, a cool, sealed **alpine jar** of grit and gravel with a cushion
+plant, a lichen-crusted stone and springtails. The simulation tracks every
+micromole of carbon, oxygen and water as it cycles through air, soil, dew and
+biomass.
 
 - **Phase 1** built the verified, mass-conserving numerical engine and a
   cutaway scene.
@@ -69,6 +71,30 @@ soil, dew and biomass.
   window its humidity now averages about 62 %, against the room's 50 %,
   where it sat near 79 %. Corked, it takes 2 to 4 hours to turn **Too
   humid**. The classic jar is unchanged.
+- **Phase 5b** adds a third kind of jar, and the woodlouse's nights at speed
+  (see [The alpine jar](#the-alpine-jar)):
+  - The new **alpine jar** has a gritty, fast-draining mineral soil with a
+    thin organic layer, over gravel. It holds one lichen-crusted stone, a
+    cushion plant (a mossy saxifrage) and 36 springtails (*Folsomia
+    quadrioculata*), and no woodlice. It starts sealed, by a window.
+  - **Each kind of jar has its own daily temperature cycle.** The alpine jar
+    runs at 6–12 °C at the glass and never freezes. The moss and desert jars
+    keep 18–22 °C exactly. The temperature-dependent rates, the vapour the
+    air can take and so the dew all follow the jar's own cycle.
+  - In the cold, the cushion plant trades gas more slowly. Sealed by a
+    window, the alpine jar's CO₂ settles at about ±333 ppm a day, against
+    the moss jar's ±715 ppm.
+  - The desert woodlouse now shelters and comes out by the jar's own clock.
+    Up to a day per second, it still spends the night out (see
+    [Fauna](#fauna)).
+  - The classic jar still gives version 0.5.2's results bit for bit. The
+    desert jar's chemistry gives version 0.6.1's; only its woodlouse's
+    timing changed.
+
+  Every alpine rate, threshold and temperature is a **provisional
+  assumption**, listed under [Alpine jar assumptions](#alpine-jar-assumptions).
+  None is taken from a source yet. The alpine jar's guide cards are pending
+  review.
 
 | Desktop: loupe and telemetry drawer | Phone, dark theme: loupe on a pill bug |
 | --- | --- |
@@ -82,20 +108,24 @@ soil, dew and biomass.
 | --- | --- |
 | ![The open desert jar at 10:00 on day 4: pale gravel over sand over a thin mineral soil, a blue-green succulent rosette and a flat stone with a burrow under it; the telemetry drawer's 24-hour CO₂ trend dips overnight, when the succulent takes CO₂ in, and climbs again by day](docs/desert-desktop.png) | ![The desert jar on a phone at 23:19 on day 3: the loupe magnifies the woodlouse walking on the gravel beside the succulent, out of its burrow under the stone](docs/desert-phone.png) |
 
+| Desktop: the alpine jar on its third morning, sealed | Phone, dark theme: springtails under the loupe just after dawn |
+| --- | --- |
+| ![The sealed alpine jar at 09:30 on day 3: grey grit over gravel under a thin, dark organic layer, a green cushion plant and a grey lichen-crusted stone, the glass misted with 0.21 mL of dew; the telemetry drawer shows 36 springtails active and a 24-hour CO₂ trend between 507 and 863 ppm](docs/alpine-desktop.png) | ![The alpine jar on a phone at 06:40 on day 3, its glass misted after the cool night: the loupe magnifies springtails on the organic layer at the edge of the cushion plant, with more in the grit below](docs/alpine-phone.png) |
+
 ## Running it
 
 ```bash
 npm install          # dev tooling only: TypeScript, Vite, Vitest, Playwright
 npm run dev          # local dev server with hot reload
-npm test             # 365 unit tests, including the conservation proofs
+npm test             # 412 unit tests, including the conservation proofs
 npm run build        # type-check, then build dist/
-npm run test:e2e     # build, then 92 browser checks on phone and desktop
+npm run test:e2e     # build, then 96 browser checks on phone and desktop
 npm run check        # type-check + unit tests + build
 ```
 
 The browser checks need Playwright's Chromium once: `npx playwright install chromium`.
 
-`npm run build` produces a **single self-contained `dist/index.html`** (~226 kB),
+`npm run build` produces a **single self-contained `dist/index.html`** (~254 kB),
 with all script and styles inlined and no fonts, CDNs or network calls. It works:
 
 - **from disk**: open `dist/index.html` straight from a file manager (`file://`);
@@ -126,12 +156,12 @@ reopens it nor overwrites it.
 
 | Parameter | Effect |
 | --- | --- |
-| `?jar=classic\|desert` | The kind of jar (default: the classic moss jar). |
+| `?jar=classic\|desert\|alpine` | The kind of jar (default: the classic moss jar). |
 | `?paused` | Open paused (also the default with `prefers-reduced-motion`). |
 | `?speed=10m\|1h\|1d\|1w\|1mo` | Playback speed (simulated time per real second). |
-| `?light=dark\|dim\|window\|bright` | Light placement (default: the jar type's own, window for the moss jar and bright for the desert jar). |
+| `?light=dark\|dim\|window\|bright` | Light placement (default: the jar type's own: window for the moss and alpine jars, bright for the desert jar). |
 | `?at=<minutes>` | Fast-forward to an absolute simulation time (0 = day 1, 00:00). |
-| `?open`, `?sealed` | Start with the cork out, or in (the moss jar starts sealed, the desert jar open). |
+| `?open`, `?sealed` | Start with the cork out, or in (the moss and alpine jars start sealed, the desert jar open). |
 | `?pour=<mL>` | Pour this much water in as the jar opens (after any `?at`). |
 | `?drawer`, `?loupe`, `?guide` | Start with the drawer open, the loupe on or the field guide on. |
 | `?debug` | Expose a read-only `window.__latimer` handle (used by the browser tests). |
@@ -149,6 +179,7 @@ src/
   render/fauna.ts           Pill bug, woodlouse and springtail agents (pure, DOM-free)
   render/habitat.ts         Moss-cushion layout and the habitat the animals see, in centimetres
   render/desertScene.ts     The desert jar's sand, gravel, stone, burrow, dry leaves and succulent
+  render/alpineScene.ts     The alpine jar's grit, gravel, organic layer, lichen stone, litter and cushion plant
   components/hud.ts         Floating controls, playback pill and telemetry drawer
   components/jarPicker.ts   The New jar picker: every jar type, with a drawing of each
   components/savesPanel.ts  The drawer's Saves section and the damaged-autosave notice
@@ -171,9 +202,10 @@ src/
 public/                     Manifest, icons, service worker
 docs/FIELD_GUIDE_FACTS.md   Every factual claim in the guide, with a confidence level and a source to check
 tests/                      Vitest suites (see "Verification")
-tests/fixtures/             A jar saved by version 0.4.0, which must keep loading unchanged,
-                            and the classic jar's run as version 0.5.2 gave it
-tests/regression/           The classic jar's regression script
+tests/fixtures/             A jar saved by version 0.4.0 and a desert jar saved by 0.6.1, which
+                            must keep loading unchanged; the classic jar's run as version 0.5.2
+                            gave it, and the desert jar's chemistry as 0.6.1 gave it
+tests/regression/           The classic and desert jars' regression scripts
 e2e/                        Playwright browser checks
 ```
 
@@ -184,6 +216,7 @@ import { createInitialState, step, stepDetailed, massLedger } from './src/simula
 
 let jar = createInitialState();                          // Day 1, 07:00, baseline pools
 const dry = createInitialState({ jarType: 'desert' });   // a desert jar (step it unsealed: it starts open)
+const cold = createInitialState({ jarType: 'alpine' });  // an alpine jar: sealed, 6–12 °C
 jar = step(jar);                                         // one 1-minute step
 jar = step(jar, 30 * 1440, { lightLevel: 0 });           // 30 days in a dark closet
 const { state, fluxes } = stepDetailed(jar, 360, { lightLevel: 1, sealed: false }); // 6 h uncorked
@@ -199,20 +232,24 @@ syphonWater(flood.state, 100);                           // draw 100 mL of free 
 Every kind of jar is one definition in `simulation/jarTypes.ts`. It holds
 everything that differs between kinds: the jar and its substrate layers
 (thickness, porosity and field capacity of each), the plant and its rates,
-the animals and how many, the starting gases, water and litter, whether the
-jar starts corked, and where it stands. The engine, the fauna, the renderer,
-the guide and the save validator all read the jar's type from its state and
-take every jar-specific number from that definition.
+the animals and how many, and their oxygen thresholds. It also holds the
+jar's daily temperature cycle and the room air an open neck lets in, the
+starting gases, water and litter, whether the jar starts corked, and where
+it stands. The engine, the fauna, the renderer, the guide and the save
+validator all read the jar's type from its state and take every
+jar-specific number from that definition.
 
-| | Classic moss jar | Desert jar |
-| --- | --- | --- |
-| Jar | 2.0 L: 500 mL of substrate under 1.5 L of air | the same |
-| Substrate, floor up | clay balls, mesh, charcoal, soil (coir and peat) | mineral soil, sand, gravel |
-| Water held, saturated / against gravity | 50 mm / 25 mm | 27.9 mm / 6.24 mm |
-| Plant | carpet moss, 3.0 g fresh | one succulent rosette (CAM), 0.9 g dry with 11.1 g of water in its leaves |
-| Animals | 2 pill bugs (*Armadillidium vulgare*) and 30 springtails | 1 woodlouse (*Armadillo officinalis*) |
-| Starts | corked, by a window, at 1000 ppm CO₂, 97 % RH and 32 mm of water | open, in bright light, in room air (420 ppm, 50 % RH), with 4 mm of water |
-| Its own status | none | **Too humid** above 90 % RH |
+| | Classic moss jar | Desert jar | Alpine jar |
+| --- | --- | --- | --- |
+| Jar | 2.0 L: 500 mL of substrate under 1.5 L of air | the same | the same |
+| Substrate, floor up | clay balls, mesh, charcoal, soil (coir and peat) | mineral soil, sand, gravel | gravel, a gritty mineral soil, a thin organic layer |
+| Water held, saturated / against gravity | 50 mm / 25 mm | 27.9 mm / 6.24 mm | 31.5 mm / 10.6 mm |
+| Plant | carpet moss, 3.0 g fresh | one succulent rosette (CAM), 0.9 g dry with 11.1 g of water in its leaves | one cushion plant (a mossy saxifrage), 4.0 g fresh |
+| Scenery | none | a flat stone with a burrow under it | a lichen-crusted stone |
+| Animals | 2 pill bugs (*Armadillidium vulgare*) and 30 springtails | 1 woodlouse (*Armadillo officinalis*) | 36 springtails (*Folsomia quadrioculata*) |
+| Temperature at the glass, and the room air | 18–22 °C; room air 20 °C, 50 % RH | the moss jar's | 6–12 °C; room air 9 °C, 70 % RH |
+| Starts | corked, by a window, at 1000 ppm CO₂, 97 % RH and 32 mm of water | open, in bright light, in room air (420 ppm, 50 % RH), with 4 mm of water | corked, by a window, at 860 ppm CO₂, 95 % RH and 9 mm of water |
+| Its own status | none | **Too humid** above 90 % RH | none |
 
 - **A jar keeps its kind for life.** The kind is recorded in the state
   (`jarType`) and in every save. Only a new jar, a loaded slot or an imported
@@ -236,16 +273,27 @@ take every jar-specific number from that definition.
   pours, a flood, syphons and every placement, plus a seeded fauna run and a
   save. It compares every state, flux and animal with the record kept from
   version 0.5.2, bit for bit.
+- **The desert jar's chemistry is unchanged since 0.6.1.**
+  `tests/desert-regression.test.ts` runs a fixed script of more than a
+  simulated year, open and sealed, through pours, a flood to the brim,
+  syphons and every placement, in steps from half a minute to a day. It
+  compares every state and flux with the record kept from version 0.6.1, bit
+  for bit. The woodlouse is left out: its outings changed in 0.7.0, and
+  nothing in the script lets it drown, so the chemistry does not depend on
+  it.
 - **Adding a kind is mostly data**: its strata, a plant built on one of the
-  engine's two plant models (a moss carpet, or a CAM succulent), its animals
-  and its starting values. A new plant model, new animal behaviour and
-  anything new to draw are code. Every kind so far shares the same 2 L jar.
+  engine's two plant models, its animals, its temperature cycle and its
+  starting values. The two models are daytime (C₃) photosynthesis, used by
+  the moss and the alpine cushion plant, and the CAM succulent. A new plant
+  model, new animal behaviour and anything new to draw are code. Every kind
+  so far shares the same 2 L jar.
 
 ### State vector
 
 The public state is the Phase 1 `TerrariumState`, plus two Phase 3 fields
 (marked ★) and four for jar types (marked ◆). The baselines are the classic
-jar's; the desert jar's are under [The desert jar](#the-desert-jar).
+jar's; the desert jar's are under [The desert jar](#the-desert-jar), and the
+alpine jar's under [The alpine jar](#the-alpine-jar).
 
 | Field | Unit | Baseline |
 | --- | --- | --- |
@@ -256,13 +304,13 @@ jar's; the desert jar's are under [The desert jar](#the-desert-jar).
 | ★ `standingWaterMm` | mm of water standing on the saturated substrate (1 mm ≈ 7.09 mL) | 0 |
 | `relativeHumidity` | % | 97 |
 | `condensedWaterMl` | mL of dew on the glass (0–1.2) | 0.3 |
-| `mossBiomassGrams` | g fresh (20 % dry matter) | 3.0 |
+| `mossBiomassGrams` | g fresh (20 % dry matter): the moss, or the alpine jar's cushion plant | 3.0 |
 | `detritusGrams` | g dry | 1.0 |
 | `isopodCount` / `springtailCount` | living pill bugs (fewer once any drown) / springtails | 2 / 30 |
 | ★ `headspaceMl` | mL of air over the substrate and any standing water | 1500 |
 | `healthStatus` | `optimal` · `hypoxic_torpor` · `lethal_anoxia` (shown as “Anoxic coma”) | optimal |
-| ◆ `jarType` | `classic` · `desert`, fixed for the jar's life | classic |
-| ◆ `succulentDryGrams` | g dry of the desert jar's succulent (0 in the moss jar) | 0 |
+| ◆ `jarType` | `classic` · `desert` · `alpine`, fixed for the jar's life | classic |
+| ◆ `succulentDryGrams` | g dry of the desert jar's succulent (0 in the moss and alpine jars) | 0 |
 | ◆ `succulentWaterGrams` | g of water stored in its leaves | 0 |
 | ◆ `storedAcidUmol` | µmol of CO₂ it holds as acid, taken in overnight | 0 |
 
@@ -305,9 +353,12 @@ r ≈ 6.67 µmol of tissue water per µmol of CH₂O (the 5:1 fresh:dry ratio).
 Each reaction is equimolar in CO₂ and O₂, so **ΔCO₂ ≡ −ΔO₂** and, while sealed,
 CO₂ + O₂ is an invariant. Anaerobic pathways, which would break this, are out of
 scope. The desert jar's succulent has five reactions of its own, under
-[The desert jar](#the-desert-jar).
+[The desert jar](#the-desert-jar). The alpine jar's cushion plant uses the
+moss's reactions, with rates of its own, under
+[The alpine jar](#the-alpine-jar).
 
-Rates per minute, at 20 °C reference (Q₁₀ scaling on the substrate temperature):
+Rates per minute, at 20 °C reference (Q₁₀ scaling on the substrate
+temperature, which follows the jar's own daily cycle):
 
 - **Photosynthesis** = P_max · canopy(B) · I/(I+100) · (C−60)/(C−60+500) · turgor(W) · submersion.
   P_max = 53 µmol CO₂ g⁻¹ h⁻¹, and canopy(B) = 1.5·(1−e^(−B/1.5)) g self-shades
@@ -324,9 +375,10 @@ Rates per minute, at 20 °C reference (Q₁₀ scaling on the substrate temperat
 
 ### Water cycle and dew
 
-Temperatures are a pure function of the time of day. The glass tracks the room
-(18–22 °C), while the substrate lags two hours behind, so the glass is colder at
-night (dew forms) and warmer by day (dew clears). The air holds at most its
+Temperatures are a pure function of the time of day and the kind of jar. The
+glass tracks the room (18–22 °C in the moss and desert jars, 6–12 °C in the
+alpine jar), while the substrate lags two hours behind, so the glass is colder
+at night (dew forms) and warmer by day (dew clears). The air holds at most its
 Magnus–Tetens saturation; any excess condenses on the colder surface. Above
 0.5 mL, drops run back to the soil, and the film never exceeds 1.2 mL.
 
@@ -336,8 +388,8 @@ equilibrates with the glass in about 15 s, far faster than the step.
 ### The unsealed jar
 
 With the cork out, CO₂, O₂ and water vapour diffuse between the headspace and
-room air (20 °C, 420 ppm CO₂, 209 500 ppm O₂, 50 % RH) by **Fick's first law**
-through the open neck:
+room air (20 °C, 420 ppm CO₂, 209 500 ppm O₂, 50 % RH; the alpine jar's room
+is 9 °C at 70 % RH) by **Fick's first law** through the open neck:
 
     F_i = D_i · A · (c_room − c_jar) / L        A ≈ 70 cm² (the 9.5 cm bore)
                                                  L ≈ 22 cm (the air column, moss to mouth)
@@ -449,6 +501,10 @@ animal):
 An anoxic coma is not death: the animals stop breathing and lie still, and
 recover once O₂ climbs back above 3 %. Only drowning kills a pill bug for good.
 
+The alpine jar's springtails have provisional thresholds of their own: torpor
+below 10 % (recovering above 11 %), and an anoxic coma below 1.5 % (easing
+above 2.5 %).
+
 ### Numerical scheme and why it conserves
 
 Each 1-minute step uses operator splitting:
@@ -471,13 +527,17 @@ A step of the engine costs about 0.7 µs in a bundled build.
 | Placement | Daily CO₂ (sealed) |
 | --- | --- |
 | Bright (1.8×) | mean ≈ 665 ppm |
-| Window (1×) | **mean ≈ 1000 ppm**, swinging ≈ 625 → 1385 ppm each day |
+| Window (1×) | **mean ≈ 1000 ppm**, swinging ≈ 625 → 1385 ppm each day: about ±715 ppm, once settled |
 | Dim (0.5×) | stressed but stable near 0.76 % |
 | Dark (0×) | slow suffocation: torpor after ~68 days, anoxic coma after ~190 |
 
 In window light, moss, detritus and soil water hold steady to within 0.2 % for
 years. Dew builds after dusk, peaks around 0.5 mL before dawn and clears by
 mid-afternoon.
+
+A new jar starts at 1000 ppm at 07:00 and settles into this cycle within its
+first week, as it reaches its daily rhythm. From then on, each night (18:00 to
+06:00) gains about 715 ppm and each day gives the same back.
 
 ### The desert jar
 
@@ -500,7 +560,7 @@ soil. Unlike the moss jar's strata, each has its own porosity:
 
 - **Drainage.** The bed holds a quarter of the moss jar's water against
   gravity, so a pour soon becomes a water table. Water moves through the
-  substrate instantly in both jars, so the sand drains fast only in that it
+  substrate instantly in every jar, so the sand drains fast only in that it
   holds little water against gravity.
 - **Everything else about water is the moss jar's:** the water table,
   flooding, pouring (up to 6 cm standing), syphoning back to field capacity,
@@ -608,9 +668,11 @@ opposite way to the moss jar's:
 | Window | −286 to −293 ppm | 27.2 ppm | 330.2 ppm | ≈ 303 ppm |
 | Dim | −266 to −280 ppm | 27.7 ppm | 323.1 ppm | ≈ 295 ppm |
 
-- In bright light the day gives the same 296 ppm back. The moss jar, measured
-  the same way by a window, gains about 716 ppm a night and loses about
-  628 ppm a day.
+- In bright light the day gives the same 296 ppm back. The moss jar,
+  measured the same way by a window, has a settled cycle of about ±715 ppm,
+  settling within the first week as a new jar reaches its daily rhythm. The
+  alpine jar, measured the same way by a window, has a settled cycle of
+  about ±333 ppm from its first day (see [The alpine jar](#the-alpine-jar)).
 - The air's CO₂ + O₂ falls by more than 100 ppm over a night, while that CO₂
   is in the acid. It is back within 5 ppm by the next dusk.
 - Open, in bright light, the CO₂ falls to about 312 ppm by 20:30, as the
@@ -685,6 +747,195 @@ about real desert plants or animals.
 The sizes and places of the rosette, the stone and the burrow are layout,
 not rates: they decide only what is drawn and where the woodlouse walks.
 
+### The alpine jar
+
+The alpine jar is the same 2 L jar with the same 500 mL of substrate, built
+from different data (`ALPINE_JAR`). Every rate, threshold and temperature in
+it is a provisional assumption, listed under
+[Alpine jar assumptions](#alpine-jar-assumptions); none is taken from a source
+yet. It starts sealed, by a window, at 07:00: 860 ppm CO₂, 95 % RH, 0.2 mL of
+dew, 9 mm of water in the bed and 1.3 g of dead leaves in the cushion and the
+organic layer. The cork can come out, as in the moss jar.
+
+**Grit and gravel.** Gravel at the bottom, a gritty mineral soil over it, and
+a thin organic layer on top. Each has its own porosity:
+
+| Stratum (floor up) | Thickness | Porosity | Field capacity | Holds saturated / against gravity |
+| --- | --- | --- | --- | --- |
+| Gravel | 1.8 cm | 40 % | 4 % | 7.20 / 0.72 mm |
+| Gritty mineral soil | 4.45 cm | 42 % | 15 % | 18.71 / 6.68 mm |
+| Organic layer | 0.8 cm | 70 % | 40 % | 5.60 / 3.20 mm |
+| **The bed** | 7.05 cm | | | **31.5 / 10.6 mm** (223 / 75 mL) |
+
+- **Drainage.** The bed holds 10.6 mm against gravity, under half the moss
+  jar's 25 mm, so a pour soon becomes a water table in the gravel. As in the
+  other jars, water moves through the substrate instantly.
+- **Everything else about water is the moss jar's:** the water table,
+  flooding, pouring (up to 6 cm standing), syphoning back to field capacity,
+  venting, dew and the boundary ledger. A saturated bed stops the soil
+  microbes breathing, and standing water over the cushion cuts its gas
+  exchange by 85 %, as it does the moss's.
+- **The surface.** The organic layer keeps the surface as damp to the air as
+  the moss carpet: its water activity is 1 − e^(−W/1 mm), the moss's. Bare
+  grit and the cushion trade vapour with the air half as readily as a moss
+  carpet.
+
+**The cold.** The alpine jar stands somewhere cool, such as an unheated room.
+Its glass runs at 9 ± 3 °C (6–12 °C), warmest at 15:00 as in the moss jar.
+The substrate runs at 9 ± 2.1 °C (6.9–11.1 °C), two hours behind. It never
+comes near freezing. An open neck lets in room air at 9 °C and 70 % RH.
+Every process that depends on temperature follows this cycle:
+
+- **The Q₁₀ rates**, on the substrate temperature. At the 9 °C mean the
+  cushion's photosynthesis runs at 64 % of its 20 °C rate. Respiration, the
+  springtails' breathing and decomposition run at 42–47 %.
+- **The vapour the air can take.** Cold air saturates with about half the
+  vapour of the moss jar's air at the same hour (48–55 %). So the same
+  humidity is less water, and the swing between night and day leaves less
+  dew on the glass.
+- **Gas** is still counted at 20 °C, in every jar (see
+  [Simplifications](#simplifications)).
+
+**The cushion plant** is one low dome of a mossy saxifrage. It runs on the
+moss's model: daytime (C₃) photosynthesis, respiration and dieback, with the
+moss's reactions and its fixed 4:1 water:dry ratio, but rates of its own.
+B is its dry mass in grams:
+
+- **Photosynthesis** = 40 µmol CO₂ g⁻¹ h⁻¹ · canopy(B) · I/(I+120) ·
+  (C−50)/(C−50+400) · turgor(W) · submersion, where canopy(B) =
+  1.0·(1 − e^(−B/1.0)) g. The moss's figures are 53, 1.5, 100, 60 and 500.
+- **Respiration** = 2 µmol g⁻¹ h⁻¹ · B (the moss's is 2.5), falling to 10 %
+  when wilted.
+- **Turgor** rises from 0 at 3 mm of substrate water to 1 at 7 mm (the
+  moss's: 8 and 20 mm). So the cushion is fully turgid at the grit's field
+  capacity, and in the 9 mm the jar starts with.
+- **Dieback**: the cushion turns over once every three years, up to 3×
+  faster when wilted.
+- Its temperature response and its need for O₂ are the moss's.
+
+**Decomposers** work at the moss jar's rate, half in the litter and half in
+the soil, but from 1.5 mm of substrate water, and freely from 7 mm (the moss
+jar's: 2 and 14 mm).
+
+**The lichen-crusted stone** is scenery: a stone 2.95 cm across and 1.25 cm
+high, on the surface. Its lichen takes up no CO₂ or water and gives off no
+O₂, and the stone takes up no room in the air space (see
+[Simplifications](#simplifications)).
+
+**The springtails** are 36 *Folsomia quadrioculata*: 14 on the surface, 16 in
+the grit's pores and 6 on the glass. They behave exactly as the moss jar's
+springtails do (see [Fauna](#fauna)), with their own count and thresholds.
+Each breathes 0.003 µmol O₂ an hour at 20 °C (the moss jar's breathe 0.004),
+and they go still only below 10 % O₂. There are no woodlice.
+
+- **Why this species:** it is a widespread springtail of cold soils, common
+  in the Arctic and on high mountains as well as in cool forests. It lives in
+  the soil and leaf litter, as the jar's springtails do.
+- Springtails that live on snow or ice were considered and set aside,
+  because the jar has neither: the snow fleas (*Hypogastrura*), which gather
+  in swarms on melting snow, and the glacier flea (*Desoria saltans*).
+- The species is named in the guide, and its facts are pending review.
+
+**The drawer** shows the cushion plant's fresh mass where the moss's would
+be. Its water gauge reads the grit and gravel, 0–31.5 mm, with marks at the
+cushion's wilting point and at field capacity. The CO₂ chart marks the
+cushion's 50 ppm compensation floor, and the O₂ chart the springtails' 10 %
+threshold.
+
+**Measured behaviour.** Corked, the CO₂ swings the same way as the moss jar's,
+but by less than half as much. Measured over the whole day from 06:00, a
+month after setting up:
+
+| Placement | Lowest – highest | Night (18:00 → 06:00) | Day (06:00 → 18:00) | Daily swing | The moss jar's swing |
+| --- | --- | --- | --- | --- | --- |
+| Bright | 262 – 615 ppm | +333 ppm | −333 ppm | ≈ 353 ppm | ≈ 756 ppm |
+| Window | 507 – 863 ppm | +333 ppm | −333 ppm | ≈ 356 ppm | ≈ 761 ppm |
+| Dim | 2692 – 3041 ppm, still climbing | +332 ppm | −300 ppm | ≈ 350 ppm | ≈ 743 ppm |
+
+- **The settled cycle by a window is about ±333 ppm**, against the moss
+  jar's ±715 ppm. The CO₂ peaks just after dawn, about 06:39, and is lowest
+  at about 16:57, as in the moss jar.
+- **It is in its rhythm from its first day** by a window: the first full
+  day's mean is within 1 ppm of the settled one. The moss jar takes about a
+  week. In bright light the alpine jar takes four or five days, and in dim
+  light neither jar settles within a month.
+- **The cold slows its gas exchange.** Over a settled day by a window, the
+  cushion fixes 42.7 µmol of CO₂ and breathes out 18.0 µmol; the moss fixes
+  90.8 and breathes out 36.1. The microbes give off 23.5 µmol (the moss
+  jar's 42.8) and the springtails 1.2 (the moss jar's animals, 11.9).
+- **The air** stays at 94–100 % RH, with at most 0.26 mL of dew on the glass
+  before dawn, against the moss jar's 0.52 mL.
+- **Open**, by a window, the CO₂ stays near 430 ppm. The jar dries slowly,
+  losing about 0.15 g of water a day (the moss jar: 0.55 g). The cushion
+  falls below half turgor on day 167 and wilts on day 260, when the bed holds
+  under 3 mm. By day 365 it is down to 2.2 g.
+- Over a simulated year, sealed or open, the budget closes to about 1e-13.
+
+### Alpine jar assumptions
+
+Every number in this section is a **provisional modelling assumption**,
+chosen to give a plausible cool, damp jar. None is taken from a source yet.
+Each is marked `PROVISIONAL` in `src/simulation/constants.ts`. Read the alpine
+jar's behaviour, the measurements above included, as the model's, not as
+facts about real mountain plants, soils or animals.
+
+**The cold**
+
+| Assumption | Value | Constant |
+| --- | --- | --- |
+| Glass temperature: mean and half-swing | 9 °C ± 3 °C (6–12 °C), warmest at 15:00 as in the moss jar | `ALPINE_MEAN_TEMP_C`, `ALPINE_TEMP_AMPLITUDE_C` |
+| Substrate temperature: half-swing | ± 2.1 °C (6.9–11.1 °C), two hours behind the glass, as in the moss jar | `ALPINE_SUBSTRATE_TEMP_AMPLITUDE_C` |
+| Room air through an open neck | 9 °C and 70 % RH, with the moss jar's 420 ppm CO₂ and 209 500 ppm O₂ | `ALPINE_ROOM_AIR_TEMP_C`, `ALPINE_ROOM_AIR_RELATIVE_HUMIDITY` |
+
+**Grit, gravel and air**
+
+| Assumption | Value | Constant |
+| --- | --- | --- |
+| Strata thickness: gravel, grit, organic layer | 1.8 cm, 4.45 cm (the rest of the 7.05 cm bed) and 0.8 cm | `ALPINE_GRAVEL_CM`, `ALPINE_GRIT_CM`, `ALPINE_ORGANIC_CM` |
+| Porosity: gravel, grit, organic layer | 0.40, 0.42, 0.70 | `ALPINE_*_POROSITY` |
+| Field capacity: gravel, grit, organic layer | 0.04, 0.15, 0.40 | `ALPINE_*_FIELD_CAPACITY` |
+| Water in the bed at the start | 9 mm | `ALPINE_BASELINE_SOIL_WATER_MM` |
+| Surface water activity scale | 1 mm, the moss's | `ALPINE_SURFACE_DRYING_SCALE_MM` |
+| Surface vapour exchange, as a share of the moss carpet's | 0.5 | `ALPINE_SURFACE_VAPOR_CONDUCTANCE` |
+| Deepest standing water a pour makes | 60 mm, as in the moss jar | `ALPINE_MAX_STANDING_WATER_MM` |
+| Starting air | 860 ppm CO₂, 209 500 ppm O₂, 95 % RH, 0.2 mL of dew | `ALPINE_BASELINE_*` |
+| Dead leaves at the start | 1.3 g | `ALPINE_BASELINE_DETRITUS_G` |
+| Decomposers: dry limit, moist optimum | 1.5 mm, 7 mm (the rate is the moss jar's) | `ALPINE_DECOMPOSITION_*` |
+
+**The cushion plant**
+
+| Assumption | Value | Constant |
+| --- | --- | --- |
+| Fresh mass at the start | 4.0 g (0.8 g dry) | `CUSHION_BASELINE_FRESH_G` |
+| Photosynthesis at saturating light and CO₂ | 40 µmol CO₂ g⁻¹ h⁻¹ (the moss's is 53) | `CUSHION_PHOTOSYNTHESIS_MAX` |
+| Self-shading size | 1.0 g dry (the moss's is 1.5 g) | `CUSHION_CANOPY_SATURATION_G_DRY` |
+| Light at half the maximum | 120 µmol m⁻² s⁻¹ (the moss's is 100) | `CUSHION_LIGHT_HALF_SATURATION_PPFD` |
+| CO₂ compensation, and half-saturation above it | 50 ppm, 400 ppm (the moss's: 60, 500) | `CUSHION_CO2_COMPENSATION_PPM`, `CUSHION_CO2_HALF_SATURATION_PPM` |
+| Wilting point, and fully turgid from | 3 mm, 7 mm of substrate water (the moss's: 8, 20) | `CUSHION_WILTING_POINT_MM`, `CUSHION_OPTIMAL_SOIL_WATER_MM` |
+| Respiration | 2 µmol CO₂ g⁻¹ h⁻¹ (the moss's is 2.5) | `CUSHION_RESPIRATION` |
+| Respiration when wilted | 10 %, as the moss's | `CUSHION_DORMANT_RESPIRATION_FRACTION` |
+| Turnover | 1095 days (the moss's is 365) | `CUSHION_TURNOVER_DAYS` |
+| Extra dieback when wilted | up to 2× more, so 3× in all, as the moss's | `CUSHION_DROUGHT_SENESCENCE_FACTOR` |
+| Temperature response and O₂ need | the moss's Q₁₀ factors and O₂ half-saturation, reused | |
+
+**The springtails**
+
+| Assumption | Value | Constant |
+| --- | --- | --- |
+| Number | 36 (the moss jar has 30) | `ALPINE_SPRINGTAIL_COUNT` |
+| Where they live | 14 on the surface, 16 in the grit's pores, the other 6 on the glass | `ALPINE_SPRINGTAILS_ON_SURFACE`, `ALPINE_SPRINGTAILS_IN_SOIL` |
+| Routine respiration | 0.003 µmol O₂ an hour each, at 20 °C (the moss jar's: 0.004) | `ALPINE_SPRINGTAIL_RESPIRATION_UMOL_PER_HOUR` |
+| Torpor below, recovering above | 10 %, 11 % O₂ (the moss jar's animals: 12 %, 13 %) | `ALPINE_TORPOR_ENTER_O2_PPM`, `ALPINE_TORPOR_EXIT_O2_PPM` |
+| Anoxic coma below, easing above | 1.5 %, 2.5 % O₂ (the moss jar's: 2 %, 3 %) | `ALPINE_COMA_ENTER_O2_PPM`, `ALPINE_COMA_EXIT_O2_PPM` |
+
+The sizes and places of the cushion and the lichen-crusted stone are layout,
+not rates: they decide only what is drawn and where the springtails walk. So
+are the drawing's dew settings, which change nothing in the model: on the
+cold glass the drops are drawn at 70 % of the moss jar's size, down to 0.5 cm
+above the surface, and the glass looks fully misted from 0.3 mL, where the
+moss jar's needs 0.6 mL (`ALPINE_DEW_DROP_SCALE`, `ALPINE_DEW_FLOOR_CM` and
+`ALPINE_DEW_FULL_ML` in `src/render/alpineScene.ts`).
+
 ## Fauna
 
 The animals are lightweight kinematic agents (`render/fauna.ts`): points with
@@ -694,7 +945,9 @@ meet, and rafting springtails gather along the water line.
 
 - **Fauna time.** Behaviour runs on the simulation clock, capped at one
   simulated minute per real second, so a pill bug still crawls at a legible
-  pace during a month-per-second time-lapse.
+  pace during a month-per-second time-lapse. The one exception is the desert
+  woodlouse's choice between its burrow and the open, which follows the jar's
+  own clock (below).
 - **Pill bugs** (*Armadillidium vulgare*, 2):
   - **Movement:** they crawl slowly (about 0.5 cm a minute) along the litter.
     They forage at dusk and in the dark and rest in bright daylight, preferring
@@ -721,7 +974,9 @@ meet, and rafting springtails gather along the water line.
       the surface, survivors climb back down.
     - Because the fauna clock is capped, a drowning takes about 2 real minutes
       at any playback speed: time enough to syphon a pill bug to safety.
-- **Springtails** (*Folsomia candida*, 30):
+- **Springtails** (*Folsomia candida*, 30, in the moss jar; the alpine jar's
+  36 *Folsomia quadrioculata* behave the same way, with their own oxygen
+  thresholds, as [The alpine jar](#the-alpine-jar) says):
   - **Movement:** they wander over moss and litter, in the soil pores of the cut
     face, and up the glass.
   - **Furcula hops:** a hop carries a springtail 3–6 body lengths along a
@@ -755,21 +1010,47 @@ meet, and rafting springtails gather along the water line.
     - It stirs within a moment, then forages over the gravel and the stone.
     - It heads home at dawn, or as soon as the surface dries, walking 1.4×
       faster than it forages.
-  - **Time-lapse:** behaviour runs on the capped fauna clock, so at an hour
-    per second the woodlouse lives a sixtieth of each night. It sets out
-    promptly and hurries home, so it still spends most of the night out.
-    From a day per second it has barely set out before dawn.
-  - **Measured** over five simulated days: the share of daylight it spends
-    in the burrow, and the share of the night it spends out.
+  - **Time-lapse.** Whether it shelters or comes out follows the jar's own
+    clock: the light, the time of day and the dryness of the surface as the
+    jar has them, every frame. Only its walking and its animations run on the
+    capped fauna clock, so at an hour per second it walks at a sixtieth of
+    the jar's pace.
+    - When the jar's clock moves faster than it can walk, it jumps. Each frame
+      it works out how long the walk home, or out of the burrow, would take.
+      If that is more than 60 of the jar's minutes, it goes there at once:
+      home to its resting place under the stone, or out to a spot on the
+      surface picked by the fauna's seeded random generator. So a jump is
+      deterministic, and saving and reloading a jar gives the same jumps.
+      It jumps only while it is well, on the ground, uncurled and clear of
+      any flood.
+    - Up to 10 min/s it always walks. From 1 h/s it walks when the jar's clock
+      leaves time to, and otherwise jumps, about once out and once home a
+      night.
+    - It jumps only up to 2 days a second. Faster than that, at 1 wk/s and
+      1 mo/s, it stays in its burrow: it stirs, but the next day comes before
+      it reaches the mouth.
+    - The moss jar's pill bugs and every springtail are unchanged: their
+      behaviour runs on the capped fauna clock alone.
+    - `updateFauna` gets two fields for it: `jarLight`, the jar's light without
+      the easing the renderer uses, and `jarPace`, the jar's minutes per
+      fauna minute (`keepPace` in `render/fauna.ts`).
+  - **Measured** over five simulated days, as `tests/desert.test.ts` measures
+    it: the share of daylight it spends in the burrow, and the share of the
+    night it spends out.
 
     | Pace | Dim | Window | Bright |
     | --- | --- | --- | --- |
-    | Real time | 73.5 % / 100 % | 87.0 % / 100 % | 92.7 % / 100 % |
-    | 10 min/s | 76.1 % / 100 % | 87.8 % / 100 % | 92.1 % / 98.2 % |
-    | 1 h/s (the default) | 67.1 % / 81.3 % | 74.0 % / 73.2 % | 79.7 % / 70.3 % |
+    | Real time | 73.5 % / 100 % | 87.1 % / 100 % | 92.6 % / 100 % |
+    | 10 min/s | 76.4 % / 100 % | 87.8 % / 100 % | 92.1 % / 98.2 % |
+    | 1 h/s (the default) | 73.0 % / 100 % | 85.7 % / 100 % | 92.8 % / 100 % |
+    | 1 d/s | 73.3 % / 100 % | 86.7 % / 100 % | 93.3 % / 100 % |
+    | 1 wk/s and 1 mo/s | 100 % / 0 % | 100 % / 0 % | 100 % / 0 % |
 
-    On a dry surface it stays in all day and all night. Daylight here
-    includes dawn and dusk, when it is still on its way.
+    By a window, every pace up to 1 d/s is within 1.4 points of real time.
+    Before 0.7.0, at 1 h/s, it spent only 74.0 % of daylight in its burrow
+    and 73.2 % of the night out. On a dry surface it stays in all day and all
+    night, at every pace. Daylight here includes dawn and dusk, when it is
+    still on its way.
   - **Everything else** is the pill bugs': a tap rolls it up (except in its
     burrow), torpor and an anoxic coma hold it where it lies, and a flood
     brings it out of the burrow and up the glass. It drowns after
@@ -790,9 +1071,11 @@ A month-per-second time-lapse therefore records the same smooth daily wave as
 real-time play, with no stepping. Memory stays constant: in the browser the
 heap held at about 2.1 MB across five simulated years.
 
-- **Metrics:** CO₂ (references at 400 ppm outdoor air and 60 ppm compensation),
-  O₂ (reference at the 12 % hypoxia threshold), relative humidity, dew, and the
-  **water table** (cm above or below the soil surface, with a reference at the
+- **Metrics:** CO₂ (references at 400 ppm outdoor air and the plant's
+  compensation floor: 60 ppm for the moss, 50 ppm for the alpine cushion, none
+  for the desert succulent), O₂ (reference at the animals' hypoxia threshold:
+  12 %, or 10 % in the alpine jar), relative humidity, dew, and the **water
+  table** (cm above or below the soil surface, with a reference at the
   surface).
 - **Scaling:** each Y-axis fits its own data with padding. A reference outside
   that range is named under the chart, not allowed to squash the trace.
@@ -819,8 +1102,8 @@ A jar can be kept three ways, all in one format:
   sheet where the browser can share files and as a download otherwise.
   **Import** opens one. Both work offline and from `file://`.
 - **Any kind of jar.** A slot or file of another kind of jar loads as that
-  kind: a desert file opened over a moss jar brings back the desert jar, and
-  the reverse.
+  kind: a desert or alpine file opened over a moss jar brings back the desert
+  or alpine jar, and the reverse.
 
 Loading a slot or importing a file pauses the jar. Every button in **Saves**
 is at least 44 × 44 px.
@@ -831,7 +1114,7 @@ is at least 44 × 44 px.
 {
   "format": "latimers-jar",
   "schemaVersion": 2,
-  "appVersion": "0.6.1",
+  "appVersion": "0.7.0",
   "createdAt": "2026-12-06T10:42:00.000Z",
   "name": "Kitchen jar",
   "jarType": "classic",
@@ -864,6 +1147,10 @@ its own fields:
   and leaf water loss in place of the moss's reactions;
 - its fauna lists hold one woodlouse and no springtails.
 
+An alpine jar's `state` has exactly the moss jar's fields: its cushion plant
+is in `mossBiomassGrams`, its ledger holds the moss's reactions, and its fauna
+lists hold no woodlice and 36 springtails.
+
 - **Pools are stored in the engine's own units.** Gases stay mole fractions
   of the headspace rather than µmol, because converting there and back is not
   exact in floating point, while JSON keeps every double exactly. Loading a
@@ -887,6 +1174,11 @@ its own fields:
     slot, autosave and shared file opens as the moss jar it is.
   - A `jarType` found in a version-1 file is replaced, not trusted: version 1
     knew only the moss jar.
+  - 0.7.0 keeps version 2. The alpine jar adds only a new value of
+    `jarType`, `"alpine"`, and the fields its file holds all exist in
+    version 2. Every older file, of any version, migrates and opens exactly
+    as before. A 0.6.x app refuses an alpine file as a kind of jar it does
+    not have, with that message, and changes nothing.
 
 Readings the app can work out again are not trusted from the file:
 
@@ -906,8 +1198,9 @@ Two values look derived but are not, and are kept and checked instead:
   Recomputing it on load would change the gas amounts, break the ledger, and
   break bit-for-bit continuation. It is checked against the geometry instead
   (below).
-- **`healthMemory`.** Inside the 2–3 % and 12–13 % O₂ bands, health depends
-  on history (hysteresis), so O₂ alone cannot give it back. The memory is
+- **`healthMemory`.** Inside the 2–3 % and 12–13 % O₂ bands (1.5–2.5 % and
+  10–11 % in the alpine jar), health depends on history (hysteresis), so O₂
+  alone cannot give it back. The memory is
   kept, and refused if it is healthier than O₂ allows. It can be worse for a
   moment: a syphon or the cork lets room air in, and the engine re-evaluates
   health only at its next step. Keeping the memory as it was makes a reloaded
@@ -967,14 +1260,16 @@ own `localStorage` included, never throws, and never touches the running jar:
      years. An open jar may trail the geometry but never exceed it.
    - The census holds exactly the jar type's animals, living plus drowned,
      in order: 2 pill bugs and 30 springtails in a moss jar, 1 woodlouse and
-     no springtails in a desert jar. Each springtail's home and wall side are
-     fixed by its place in the list.
+     no springtails in a desert jar, no woodlice and 36 springtails in an
+     alpine jar. Each springtail's home and wall side are fixed by its place
+     in the list, by its jar's own split between surface, soil and glass.
    - Only a jar with a burrow can have a woodlouse in one. A woodlouse in
      its burrow must be inside it, between its mouth and its end under the
      stone, and no deeper than its floor.
    - A living pill bug's drowning clock is under 120 minutes. A drowned one's
      timer and curl are 0, and its clock stopped at the limit.
-   - The health memory is never healthier than O₂ allows.
+   - The health memory is never healthier than O₂ allows, by the jar's own
+     thresholds.
    - The ledger agrees with the pools. The C, H, O, CO₂ + O₂ and mass totals,
      net of the boundary flux, must be within 1e-9 relative, plus 1e-10 per
      simulated year: the engine's rounding drifts by about 4e-12 a year. The
@@ -1016,7 +1311,8 @@ opened.”). The technical detail goes to the console only.
 > sentences were checked against sources and corrected: on dew, standing
 > water, the cork, the moss, and a pill bug's legs and breathing. The rest is
 > pending review, including every card and sentence added for the desert jar
-> in 0.6.0. Every factual claim in the guide is listed in
+> in 0.6.0 and for the alpine jar in 0.7.0. Every factual claim in the guide
+> is listed in
 > [docs/FIELD_GUIDE_FACTS.md](docs/FIELD_GUIDE_FACTS.md) with a confidence
 > level, the kind of source to check it against and whether it has been
 > checked, along with the facts left out for lack of confidence.
@@ -1043,8 +1339,16 @@ In the desert jar you can tap:
 - the sand and gravel;
 - dew on the glass, the air and the cork.
 
-The air brings **Too humid** with it under **Also here**, and the Guide
-index lists it too.
+In the alpine jar you can tap:
+
+- any springtail;
+- the cushion plant, the lichen on its stone, and the leaf litter;
+- standing water (when there is any);
+- the alpine soil (the grit, its organic layer and the gravel);
+- dew on the glass, the air and the cork.
+
+In the desert jar the air brings **Too humid** with it under **Also here**,
+and in the alpine jar it brings **The cold**. The Guide index lists both.
 
 Every tap inside the jar opens something, with the air as the fallback. An
 animal opens only on its drawn body or just beside it:
@@ -1054,9 +1358,10 @@ animal opens only on its drawn body or just beside it:
 - a springtail within 2 px of its body (about 10 px across).
 
 These are CSS pixels, so the reach is the same on every screen; only the
-bodies grow with the jar. The stone and burrow open within 4 px of their
-outline, and the succulent on its leaves. When several things are under the
-finger, the card goes to the first of these:
+bodies grow with the jar. The desert jar's stone and burrow, and the alpine
+jar's lichen-crusted stone, open within 4 px of their outline; the succulent
+opens on its leaves, and the cushion plant on its dome. When several things
+are under the finger, the card goes to the first of these:
 
 1. a living animal (the nearest centre wins);
 2. a drowned one;
@@ -1066,7 +1371,9 @@ finger, the card goes to the first of these:
 5. in the desert jar: a dry leaf tapped on itself (they lie in front), the
    succulent, the stone and its burrow, the dry leaves when the tap is near
    them, dew on the glass, the cork, then the sand and gravel;
-6. the air.
+6. in the alpine jar: the cushion plant, the lichen-crusted stone, the leaf
+   litter, dew on the glass, the cork, then the alpine soil;
+7. the air.
 
 The others show as **Also here** chips. A tap that just misses an animal,
 inside the 44 × 44 px square centred on it, opens what is there instead. The
@@ -1081,10 +1388,13 @@ animals too. The share is lower on the narrowest phones (42.3 % at 320 px).
 **Each card** has three parts:
 
 - **What it is**: two to four short sentences of real-world science. Where
-  the moss jar's words would be wrong in the desert jar (standing water and
-  the air), the desert jar has its own. The woodlouse's card names its
-  species; the CAM succulent's card explains night-time CO₂ storage in one
-  plain sentence.
+  the moss jar's words would be wrong in another jar (standing water and the
+  air), that jar has its own. The woodlouse's card names its species; the CAM
+  succulent's card explains night-time CO₂ storage in one plain sentence.
+  In the alpine jar, the springtail's card names its species and the cushion
+  plant's says it is a flowering plant, not a moss. The lichen's card says in
+  one plain sentence that a lichen is a fungus and an alga living together,
+  and The cold's says why dew forms more easily in cold air.
 - **Right now**: what this animal, or this part of the jar, is doing in the
   simulation. It is rebuilt from the state every second while the card is
   open. It covers the animal's state, oxygen and CO₂, humidity, how wet the
@@ -1125,13 +1435,19 @@ autosave, a slot or an exported file.
 
 ## Verification
 
-`npm test` runs eighteen suites (365 tests):
+`npm test` runs twenty suites (412 tests):
 
 - **`classic-regression.test.ts`**: the classic jar against version 0.5.2,
   bit for bit. It runs a script of more than a simulated year (sealed and
   open, pours, a flood, syphons, every placement, steps from half a minute to
   a day) and compares every state, flux and ledger with the stored record.
   A seeded fauna run and the save at its end must match too.
+- **`desert-regression.test.ts`**: the desert jar against version 0.6.1, bit
+  for bit. A script of more than a simulated year (open and sealed, pours, a
+  flood to the brim, syphons, every placement including a long spell of
+  darkness, steps from half a minute to a day) must give the same state,
+  fluxes and ledger at every checkpoint, and the same hash of every step,
+  the succulent and its acid included.
 - **`desert.test.ts`**
   - The desert jar starts as its type says, and its ledger agrees with totals
     re-derived independently, the succulent's pools and the acid included.
@@ -1154,9 +1470,32 @@ autosave, a slot or an exported file.
   - Open and undisturbed by a window, each of five days has a mean humidity
     within 15 points of the room air's 50 %, and never reaches Too humid.
   - Too humid shows within four hours of corking and never in the moss jar.
-  - The woodlouse shelters by day and is out at night at real time, 10 min/s
-    and 1 h/s, in dim, window and bright light. On a dry surface it stays in,
-    and if the surface dries at night it goes home.
+  - **The woodlouse**, on a damp surface by a window, spends 87 % of
+    daylight in its burrow and the whole night out at real time. At 10 min/s,
+    1 h/s and 1 day/s it stays within 10 points of both, and in dim and
+    bright light it still shelters by day and is out at night.
+  - On a dry surface it stays in at every speed, and if the surface dries at
+    night it goes home. Faster than a day a second it stays in.
+  - It walks out and home at 10 min/s and jumps from an hour a second. After
+    a save and reload it jumps the same way, frame for frame.
+  - The moss and alpine jars' animals take no notice of the jar's pace.
+- **`alpine.test.ts`**
+  - The alpine jar starts as its type says. Over a simulated year, sealed and
+    open, its C, H, O and mass totals stay fixed to ≤ 1e-11, net of the
+    boundary flux, and so they do through pours, a flood, the cork in and
+    out, and syphoning back to field capacity.
+  - The grit drains fast: field capacity is under half the moss jar's peat
+    and above the desert jar's sand, and still wet enough for the cushion
+    plant.
+  - Its glass runs from 6 to 12 °C, and its soil, air and room air stay
+    within that range, above freezing. The moss and desert jars keep 18 to
+    22 °C exactly. Its air saturates with about half the moss jar's vapour.
+  - Sealed by a window, its settled CO₂ cycle is about ±333 ppm a day against
+    the moss jar's ±715 ppm. In dim, window and bright light its daily swing
+    and its photosynthesis and respiration are each under 60 % of the moss
+    jar's.
+  - It keeps its daily rhythm from its first day, where the moss jar takes
+    about a week to settle.
 - **`save-jar-types.test.ts`**
   - Version-1 saves (file, slot and autosave) migrate to classic moss jars,
     which save again with exactly the same state. A jarType in a version-1
@@ -1170,6 +1509,14 @@ autosave, a slot or an exported file.
     gravel hold, its census, its leaf water and acid, and its burrow.
   - A file of the other kind loads as that kind, and an unknown kind leaves
     the running jar untouched.
+  - A desert jar saved by 0.6.1 loads with no migration and saves again
+    unchanged.
+  - An alpine jar saves and loads as it was, and opens into a running jar of
+    another type as an alpine jar. It is held to its own limits: the water
+    its grit and gravel hold, its 36 springtails and no woodlice, their homes
+    by its own split between surface, soil and glass, their health by its
+    own oxygen bands, and no burrow.
+  - A moss or desert jar called an alpine jar is refused, and the reverse.
 
 - **`conservation.test.ts`**
   - Every reaction balances C, H, O and mass, and is equimolar in CO₂/O₂.
@@ -1229,7 +1576,9 @@ autosave, a slot or an exported file.
   - Soil dwellers climb out of drowned pores and return when the pores drain.
 - **`sparklines.test.ts`**: ring buffers never grow, sampling lands on exact
   boundaries for multi-year runs, the day draws as a smooth wave, auto-scaling
-  excludes references, and the interpolation is monotone.
+  excludes references, and the interpolation is monotone. Each jar draws only
+  its own references: its plant's compensation point, and the oxygen level
+  where its animals go still.
 - **`save-roundtrip.test.ts`**: saving and loading changes nothing. Pools,
   ledger, every animal and the random generator come back bit for bit. A
   loaded jar then runs identically to the original through pours, syphons, the
@@ -1298,6 +1647,16 @@ autosave, a slot or an exported file.
   - Every desert card can be reached by a tap, the air bringing Too humid
     with it. The succulent opens on its leaves, the stone and burrow within
     4 px, and the woodlouse within 8 px, in its burrow or out.
+  - The alpine jar has its own cards and words where another jar's would be
+    wrong, and a Guide index that lists the springtails once, its own parts,
+    and The cold with the air. Each "Right now" follows the jar: a springtail
+    active in the cold, still below the jar's own 10 % oxygen and floating in
+    a flood; the cushion plant making food slowly by day, none at night,
+    wilting when dry and swapping little gas under water; the soil following
+    its water and its cold, and The cold following the day.
+  - Every alpine card can be reached by a tap, the air bringing The cold
+    with it. The cushion plant opens on its dome, the lichen on its stone and
+    4 px round it, and the alpine soil below.
 - **`constants.test.ts`**, **`playback.test.ts`** and **`ui-helpers.test.ts`**:
   conversions, pacing and anti-strobe smoothing, and layout, loupe and HUD
   formatting, including the anoxic-coma wording.
@@ -1358,11 +1717,12 @@ autosave, a slot or an exported file.
   - It works offline from `file://`, with no trace of the guide in the export,
     the autosave or a slot.
 - **jar types**:
-  - **New jar** opens the picker, which offers both kinds with a name, a line
-    and a drawing, each row at least 44 px tall, within the screen and
+  - **New jar** opens the picker, which offers all three kinds with a name,
+    a line and a drawing, each row at least 44 px tall, within the screen and
     passing axe at 390 px and on the desktop;
-  - the whole picker works by keyboard, <kbd>Esc</kbd> closing only the
-    picker, with focus going back to **New jar**;
+  - the whole picker works by keyboard, the arrow keys moving through all
+    three kinds, <kbd>Esc</kbd> closing only the picker, with focus going
+    back to **New jar**;
   - a jar with unsaved changes asks before it is replaced, while a fresh jar
     or one just saved to a slot does not, and **Go back** and **Cancel**
     change nothing;
@@ -1370,14 +1730,23 @@ autosave, a slot or an exported file.
     after corking, and clears three hours after uncorking;
   - a desert file imported into a moss jar, and the reverse, arrives exactly
     as saved, while a file for an unknown kind of jar changes nothing;
+  - an alpine jar starts sealed by a window, with a Cushion plant readout
+    where the moss was. Its air stays between 6 and 12 °C through a day, and
+    opening it notes the 9 °C, 70 % RH room air;
+  - an alpine file opened in a moss jar brings back the alpine jar exactly
+    as saved, and the picker starts a new one;
 - at least 30 fps with the fauna moving, and again in a flood. At a month per
-  second the desert jar must reach 90 % of the moss jar's frame rate.
+  second the desert and alpine jars must each reach 90 % of the moss jar's
+  frame rate.
 
 Measured in headless (software-rendered) Chromium, the app holds about 60 fps
 at phone size, with or without a flood and with the loupe on. A full-screen 2×
 desktop canvas runs at 51–53 fps, including a flooded, open jar at a month per
-second. At a month per second the desert jar keeps pace with the moss jar.
-Over two runs both held 59–61 fps on the phone and 48–53 fps on the desktop.
+second. At a month per second the desert and alpine jars keep pace with the
+moss jar. Over two test runs at a month per second, with two samples a run,
+the phone held 60.1–60.6 fps for every jar. The desktop held 52.1–52.8 fps
+for the moss jar, 52.3–52.8 for the desert jar and 51.8–52.6 for the alpine
+jar.
 
 ## The scene
 
@@ -1413,6 +1782,22 @@ scene (`render/desertScene.ts`):
   as its water store runs down;
 - the woodlouse, drawn like the pill bugs, under the stone by day;
 - warmer, drier light from a sunnier room.
+
+The alpine jar does the same with its own scene (`render/alpineScene.ts`):
+
+- grey gravel under grey grit, and a thin, dark organic layer on top, each
+  darkening as it wets and showing the water table as the other jars' strata
+  do;
+- a stone crusted with grey-green, yellow and orange lichen, the coloured
+  crusts dotted with dark fruiting bodies. The lichen is part of the stone's
+  texture and never changes;
+- a few dead leaves on the organic layer, as thick as its litter;
+- the cushion plant, a low dome of tiny deep-green shoots that dulls to
+  olive as it wilts;
+- the springtails, a pale grey, a little darker than the moss jar's;
+- finer dew on the colder glass, so the same water mists more of it, with a
+  cooler sheen;
+- cool, blue-white light from a cold, bright room, with a pale, rosy dawn.
 
 Rendering is split in two:
 

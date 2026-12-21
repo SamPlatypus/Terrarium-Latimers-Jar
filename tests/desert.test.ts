@@ -8,7 +8,6 @@ import { LIGHT_LEVELS, PPM_PER_UMOL, ROOM_AIR_RELATIVE_HUMIDITY, WILTING_POINT_M
 import { CLASSIC_JAR, DESERT_JAR, isTooHumid, type JarTypeId, type SucculentPlant } from '../src/simulation/jarTypes';
 import {
   accumulateFluxes,
-  boundaryLedger,
   createInitialState,
   environmentAt,
   ledgerDrift,
@@ -21,13 +20,12 @@ import {
   validateState,
   zeroFluxes,
   type SimulationParams,
-  type StepFluxes,
   type TerrariumState,
 } from '../src/simulation/engine';
 import { habitatFor } from '../src/render/habitat';
 import { WOODLOUSE_JUMP_MAX_PACE, inBurrow, updateFauna, type IsopodMode } from '../src/render/fauna';
 import { jarValidator, restoreLiveJar } from '../src/save/jarFile';
-import { expectConserved, independentTotals, type IndependentTotals } from './helpers';
+import { expectConserved, expectLedgerClosed, independentTotals, plusBoundary } from './helpers';
 import { fingerprint, frame, freshJar, play, pour, running, saveText, syphon, toggleSeal, type Running } from './save-harness';
 
 const HOUR = 60;
@@ -36,24 +34,6 @@ const PLANT = DESERT_JAR.plant as SucculentPlant;
 const desert = (overrides: Partial<TerrariumState> = {}): TerrariumState => createInitialState({ jarType: 'desert', ...overrides });
 const sealedIn = (light: LightLevelName): SimulationParams => ({ lightLevel: LIGHT_LEVELS[light], sealed: true });
 const openIn = (light: LightLevelName): SimulationParams => ({ lightLevel: LIGHT_LEVELS[light], sealed: false });
-
-/** Independent totals shifted by what crossed the neck: gases, and water poured in or syphoned out. */
-function plusBoundary(before: IndependentTotals, f: StepFluxes): IndependentTotals {
-  const water = f.ventWater + f.addedWater;
-  return {
-    carbonUmol: before.carbonUmol + f.ventCo2,
-    hydrogenUmol: before.hydrogenUmol + 2 * water,
-    oxygenUmol: before.oxygenUmol + 2 * f.ventCo2 + 2 * f.ventO2 + water,
-    co2PlusO2Ppm: before.co2PlusO2Ppm + (f.ventCo2 + f.ventO2) * PPM_PER_UMOL,
-    massMg: before.massMg + (f.ventCo2 * 44.009 + f.ventO2 * 31.998 + water * 18.015) / 1000,
-  };
-}
-
-function expectLedgerClosed(reference: TerrariumState, now: TerrariumState, boundary: StepFluxes, tolerance: number): void {
-  for (const [key, value] of Object.entries(ledgerDrift(massLedger(reference), massLedger(now), boundaryLedger(boundary)))) {
-    expect(Math.abs(value), key).toBeLessThan(tolerance);
-  }
-}
 
 describe('the desert jar’s mass budget', () => {
   it('starts as its type says: open, bright, on damp sand, with a succulent and its acid store and no moss', () => {

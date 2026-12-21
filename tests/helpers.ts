@@ -1,11 +1,16 @@
 import { expect } from 'vitest';
+import { PPM_PER_UMOL } from '../src/simulation/constants';
 import {
   airTemperatureC,
+  boundaryLedger,
   classifyHealth,
   createInitialState,
   jarOf,
+  ledgerDrift,
+  massLedger,
   saturationVaporUmol,
   type HealthStatus,
+  type StepFluxes,
   type TerrariumState,
 } from '../src/simulation/engine';
 
@@ -73,6 +78,24 @@ export function expectConserved(before: IndependentTotals, after: IndependentTot
     const b = after[key];
     const scale = Math.max(Math.abs(a), 1);
     expect(Math.abs(b - a) / scale, `${key}: ${a} → ${b}`).toBeLessThanOrEqual(relTol);
+  }
+}
+
+/** Independent totals shifted by what crossed the neck: gases, and water poured in or syphoned out. */
+export function plusBoundary(before: IndependentTotals, f: StepFluxes): IndependentTotals {
+  const water = f.ventWater + f.addedWater;
+  return {
+    carbonUmol: before.carbonUmol + f.ventCo2,
+    hydrogenUmol: before.hydrogenUmol + 2 * water,
+    oxygenUmol: before.oxygenUmol + 2 * f.ventCo2 + 2 * f.ventO2 + water,
+    co2PlusO2Ppm: before.co2PlusO2Ppm + (f.ventCo2 + f.ventO2) * PPM_PER_UMOL,
+    massMg: before.massMg + (f.ventCo2 * 44.009 + f.ventO2 * 31.998 + water * 18.015) / 1000,
+  };
+}
+
+export function expectLedgerClosed(reference: TerrariumState, now: TerrariumState, boundary: StepFluxes, tolerance: number): void {
+  for (const [key, value] of Object.entries(ledgerDrift(massLedger(reference), massLedger(now), boundaryLedger(boundary)))) {
+    expect(Math.abs(value), key).toBeLessThan(tolerance);
   }
 }
 
